@@ -64,3 +64,46 @@ runner 程序是**管理者**。每個已設定的 runner 規模集各有一個 
 - `HandleDesiredRunnerCount` — 擴增 runner 以符合工作需求
 - `HandleJobStarted` — 將 runner 標記為忙碌
 - `HandleJobCompleted` — 移除已完成工作的 runner
+
+<a id="testing"></a>
+
+## 測試
+
+```bash
+go test -race ./...
+```
+
+大多數測試只需要 Go。少數測試會連到真實的後端，沒有用環境變數指定就會跳過，例如 Docker 工作區測試的 `RUNSCALER_TEST_DOCKER_SOCKET`。
+
+<a id="tart-tests"></a>
+
+### Tart 測試
+
+Tart provider 有三個層級的測試：
+
+- **程序內。** 命令由測試裡的 mock 回應。涵蓋 provider 的邏輯，任何環境都能執行。
+- **真實行程。** `internal/provider/tart_process_test.go` 把一個替身 `tart` shell script 放進 `PATH`，讓 provider 啟動、終止並等待真實的行程。這些測試會在 CI 的 Linux 與 macOS 上執行，能抓到 `tart run` 行程存活時間方面的錯誤。
+- **真實 VM。** `internal/provider` 與 `internal/controller` 裡的 `TestTartIntegration_` 測試會用真正的 `tart` 開啟 VM。沒有設定 `RUNSCALER_TEST_TART_IMAGE` 就會跳過。
+
+第三個層級沒有任何 CI 會執行。Tart 需要 Apple silicon，而 GitHub 代管的 Apple silicon runner 無法在自己裡面再執行 VM。請在會改動 runscaler 呼叫 `tart` 方式的版本發佈前，以及 Tart 升級之後，手動執行。
+
+需要一台裝有 Tart 的 Apple silicon Mac、主機的兩個 macOS VM 名額都空著，而且沒有 runscaler 正在使用同一個 Tart home。先準備一次基礎映像檔：
+
+```bash
+scripts/prepare-tart-test-image.sh ghcr.io/cirruslabs/macos-sequoia-base:latest
+```
+
+這個 script 會把映像檔複製成名為 `runscaler-test-base` 的本機 VM、在裡面安裝 Actions runner 的替身、將它關機，並印出需要 export 的變數。替身會印出 runner 的就緒訊息，並讓一個 `Runner.Listener` 行程持續存活，所以測試不會向 GitHub 註冊任何東西。接著：
+
+```bash
+export RUNSCALER_TEST_TART_IMAGE=runscaler-test-base
+go test ./internal/provider ./internal/controller -run TestTartIntegration_ -count=1 -v -timeout 20m
+```
+
+| 變數 | 意義 |
+| --- | --- |
+| `RUNSCALER_TEST_TART_IMAGE` | 準備好的本機 VM。未設定時跳過測試。 |
+| `RUNSCALER_TEST_TART_HOME` | 存放它的 Tart home。預設為 `~/.tart`。測試不會讀取 `TART_HOME`。 |
+| `RUNSCALER_TEST_TART_RUNNER_DIR` | 替身 runner 在 guest 裡的位置。預設為 script 在帳號是 `admin` 的映像檔中使用的路徑。 |
+
+測試會用和 runner VM 相同的方式命名 VM，結束時會刪除它們。如果執行過程被中斷，`tart list` 會顯示殘留的 VM，下一次在同一個 Tart home 啟動 runscaler 時也會把它們清掉。

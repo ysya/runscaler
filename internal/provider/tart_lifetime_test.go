@@ -388,3 +388,48 @@ func TestTartProvider_CloneRefusedByFloorDeletesNothing(t *testing.T) {
 		t.Fatalf("%d commands ran for a clone that was refused", n)
 	}
 }
+
+// unreachableAfterReadyRunner answers the checks of a starting runner until
+// its ready line has been found, then fails every check on the runner the
+// way an unreachable guest does.
+type unreachableAfterReadyRunner struct {
+	*liveVMRunner
+	connected atomic.Bool
+}
+
+func (r *unreachableAfterReadyRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if name == "tart" && len(args) > 2 && args[0] == "exec" {
+		switch args[2] {
+		case "grep":
+			r.connected.Store(true)
+		case "pgrep":
+			if r.connected.Load() {
+				return nil, errors.New("tart exec: guest agent is not reachable")
+			}
+		}
+	}
+	return r.liveVMRunner.Run(ctx, name, args...)
+}
+
+// Once a runner has printed its ready line it is online, and GitHub may hand
+// it a job at once. A last check that cannot reach the guest says nothing
+// about the runner, so it must not destroy a VM that may be running a job.
+func TestTartProvider_UnreachableGuestAfterRunnerConnectedKeepsVM(t *testing.T) {
+	p, live := newLiveVMProvider(nil)
+	p.cmd = &unreachableAfterReadyRunner{liveVMRunner: live}
+
+	instanceID, err := p.StartInstance(context.Background(), "runner-abc", "mock-jit-config")
+	if err != nil {
+		t.Fatalf("StartInstance() error although the runner had connected: %v", err)
+	}
+	t.Cleanup(func() { p.Shutdown(context.Background()) })
+	if live.killed(t, instanceID) {
+		t.Fatal("VM ended although its runner had connected")
+	}
+	if _, ok := p.activeVMs.Load(instanceID); !ok {
+		t.Fatal("VM is not tracked, so nothing can remove it")
+	}
+	if n := live.callCount("tart delete"); n != 0 {
+		t.Fatalf("VM deleted %d times", n)
+	}
+}

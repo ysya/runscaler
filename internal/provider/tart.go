@@ -945,7 +945,16 @@ func (p *TartProvider) waitRunnerListening(ctx context.Context, vmName string) e
 	}
 	alive, err := p.runnerAlive(ctx, vmName)
 	if err != nil {
-		return fmt.Errorf("runner readiness check failed on %s after connecting to GitHub: %w", vmName, err)
+		if ctx.Err() != nil {
+			return fmt.Errorf("runner readiness check failed on %s after connecting to GitHub: %w", vmName, err)
+		}
+		// The runner is online and may hold a job by now. A check that could
+		// not reach the guest says nothing about it, so the VM is handed over:
+		// WaitInstance keeps checking the runner, and whoever removes the VM
+		// asks GitHub first.
+		p.logger.Warn("Could not check the runner after it connected to GitHub; keeping its VM",
+			slog.String("name", vmName), slog.Any("error", err))
+		return nil
 	}
 	if !alive {
 		return fmt.Errorf("runner process exited on %s right after connecting to GitHub; runner log:\n%s",

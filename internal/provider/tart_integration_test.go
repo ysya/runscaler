@@ -4,6 +4,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -249,4 +250,42 @@ func TestTartIntegration_ShutdownEndsAndDeletesWarmVM(t *testing.T) {
 		t.Fatalf("warm VM left behind (state=%s, `tart run` processes=%d)", state, processes)
 	}
 	requireHostSlotsFree(t, p)
+}
+
+// A VM keeps running when the runner inside it dies. WaitInstance must
+// report that runner, and leave the VM for the caller to remove.
+func TestTartIntegration_WaitInstanceReportsRunnerThatDied(t *testing.T) {
+	p := tartIntegrationProvider(t)
+	p.runnerWatchPoll = 2 * time.Second
+	instanceID, _ := startTartIntegrationVM(t, p, context.Background())
+
+	// With the runner alive, watching must outlast several checks.
+	aliveCtx, stopWatching := context.WithTimeout(context.Background(), 5*runnerGoneAfter*time.Second)
+	err := p.WaitInstance(aliveCtx, instanceID)
+	stopWatching()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("WaitInstance() = %v while the runner was alive, want it to keep watching", err)
+	}
+
+	killCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	_, err = p.cmd.Run(killCtx, "tart", "exec", instanceID, "pkill", "-f", "Runner.Listener")
+	cancel()
+	if err != nil {
+		t.Fatalf("kill the runner inside the VM: %v", err)
+	}
+
+	began := time.Now()
+	deadCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := p.WaitInstance(deadCtx, instanceID); err != nil {
+		t.Fatalf("WaitInstance() = %v after the runner was killed, want nil", err)
+	}
+	t.Logf("runner reported gone %s after it was killed", time.Since(began).Round(time.Millisecond))
+	requireTartVMRunning(t, p, instanceID, "after the runner was reported gone")
+
+	removeCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := p.RemoveInstance(removeCtx, instanceID); err != nil {
+		t.Fatalf("RemoveInstance() error: %v", err)
+	}
 }

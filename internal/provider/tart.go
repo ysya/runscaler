@@ -265,6 +265,9 @@ type TartProvider struct {
 	runnerPoll          time.Duration
 	runnerListenTimeout time.Duration
 	runnerSettle        time.Duration
+	// runnerWatchPoll spaces the checks WaitInstance makes on a started
+	// runner; zero means defaultRunnerWatchPoll.
+	runnerWatchPoll time.Duration
 
 	// VM pool
 	pool     chan *warmVM
@@ -819,16 +822,52 @@ func tartCloneNameTaken(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "already exists")
 }
 
+// A started runner is checked on this schedule for as long as its VM is
+// watched. It counts as gone after runnerGoneAfter checks in a row found no
+// runner process: the runner is briefly absent while it restarts to update
+// itself. Each check is a `tart exec` round trip, bounded by
+// runnerCheckTimeout.
+const (
+	defaultRunnerWatchPoll = 20 * time.Second
+	runnerGoneAfter        = 3
+	runnerCheckTimeout     = 10 * time.Second
+)
+
+// WaitInstance returns nil once the VM has stopped or the runner inside it is
+// gone. A VM keeps running when its runner dies, so watching the VM alone
+// would count a dead idle runner as capacity for good. The VM is left
+// running: removing it is the caller's decision.
 func (p *TartProvider) WaitInstance(ctx context.Context, instanceID string) error {
 	vm, ok := p.activeVMs.Load(instanceID)
 	if !ok {
 		return fmt.Errorf("unknown Tart VM %s", instanceID)
 	}
-	select {
-	case <-vm.done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+	poll := time.NewTicker(cmp.Or(p.runnerWatchPoll, defaultRunnerWatchPoll))
+	defer poll.Stop()
+	missing := 0
+	for {
+		select {
+		case <-vm.done:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-poll.C:
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, runnerCheckTimeout)
+		alive, err := p.runnerAlive(checkCtx, instanceID)
+		cancel()
+		switch {
+		case err != nil:
+			// The guest could not be asked, which says nothing about the runner.
+		case alive:
+			missing = 0
+		default:
+			missing++
+		}
+		if missing >= runnerGoneAfter {
+			p.logger.Warn("Runner process is gone while its VM still runs", slog.String("name", instanceID))
+			return nil
+		}
 	}
 }
 

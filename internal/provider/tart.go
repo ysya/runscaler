@@ -845,6 +845,28 @@ func writeJITCmd(path, jitConfig string) string {
 	return fmt.Sprintf("umask 077; printf %%s %s > %s", shell.Quote(jitConfig), shell.Quote(path))
 }
 
+// secretFreeError is an error whose text has had secrets removed. It still
+// unwraps to the original, so errors.Is and errors.As see the same cause.
+type secretFreeError struct {
+	err  error
+	text string
+}
+
+func (e *secretFreeError) Error() string { return e.text }
+func (e *secretFreeError) Unwrap() error { return e.err }
+
+// withoutSecrets returns err with every secret cut out of its text. Name the
+// longest secret first when one contains another.
+func withoutSecrets(err error, secrets ...string) error {
+	text := err.Error()
+	for _, secret := range secrets {
+		if secret != "" {
+			text = strings.ReplaceAll(text, secret, "[redacted]")
+		}
+	}
+	return &secretFreeError{err: err, text: text}
+}
+
 // Uses Virtio gRPC (Guest Agent) instead of SSH — no network dependency.
 func (p *TartProvider) runRunner(ctx context.Context, vmName, jitConfig string) error {
 	// Before the runner first dials GitHub, so it starts on the network
@@ -861,7 +883,9 @@ func (p *TartProvider) runRunner(ctx context.Context, vmName, jitConfig string) 
 	// delimiter could otherwise be injected by a malicious response.
 	writeJIT := writeJITCmd(jitConfigPath, jitConfig)
 	if _, err := p.cmd.Run(ctx, "tart", "exec", vmName, "sh", "-c", writeJIT); err != nil {
-		return fmt.Errorf("failed to write JIT config on %s: %w", vmName, err)
+		// A failed command reports its arguments, and this one carries the
+		// JIT config, which registers a runner with GitHub.
+		return fmt.Errorf("failed to write JIT config on %s: %w", vmName, withoutSecrets(err, writeJIT, jitConfig))
 	}
 
 	if _, err := p.cmd.Run(ctx, "tart", "exec", vmName, "sh", "-c", runnerStartCmd(runScript, jitConfigPath)); err != nil {

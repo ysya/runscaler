@@ -111,8 +111,11 @@ GitHub. Then:
 
 ```bash
 export RUNSCALER_TEST_TART_IMAGE=runscaler-test-base
-go test ./internal/provider ./internal/controller -run TestTartIntegration_ -count=1 -v -timeout 20m
+go test -p 1 ./internal/provider ./internal/controller -run TestTartIntegration_ -count=1 -v -timeout 20m
 ```
+
+`-p 1` runs the two packages one after the other. Each boots its own VMs, and
+a macOS host runs two at a time, so side by side they would compete for them.
 
 | Variable | Meaning |
 | --- | --- |

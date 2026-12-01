@@ -690,10 +690,12 @@ const (
 	runnerCheckTimeout     = 10 * time.Second
 )
 
-// WaitInstance returns nil once the VM has stopped or the runner inside it is
-// gone. A VM keeps running when its runner dies, so watching the VM alone
-// would count a dead idle runner as capacity for good. The VM is left
-// running: removing it is the caller's decision.
+// WaitInstance returns nil once the VM has stopped, and ErrRunnerGone once the
+// runner inside a VM that still runs is gone. A VM keeps running when its
+// runner dies, so watching the VM alone would count a dead idle runner as
+// capacity for good. The two results differ because only a stopped VM is
+// certain to hold no job. The VM is left running: removing it is the caller's
+// decision.
 func (p *TartProvider) WaitInstance(ctx context.Context, instanceID string) error {
 	vm, ok := p.activeVMs.Load(instanceID)
 	if !ok {
@@ -723,7 +725,7 @@ func (p *TartProvider) WaitInstance(ctx context.Context, instanceID string) erro
 		}
 		if missing >= runnerGoneAfter {
 			p.logger.Warn("Runner process is gone while its VM still runs", slog.String("name", instanceID))
-			return nil
+			return ErrRunnerGone
 		}
 	}
 }

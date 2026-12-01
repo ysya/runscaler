@@ -30,11 +30,18 @@ type InstancePreflight interface {
 
 // InstanceWatcher is optionally implemented by providers that can observe an
 // instance exiting independently of GitHub job messages. A nil return means
-// the instance stopped; a non-nil error means observation failed or the
-// context ended.
+// the instance stopped. ErrRunnerGone means the instance still runs but the
+// runner process inside it is gone. Any other error means observation failed
+// or the context ended.
 type InstanceWatcher interface {
 	WaitInstance(ctx context.Context, instanceID string) error
 }
+
+// ErrRunnerGone is returned by WaitInstance for an instance that outlives its
+// runner process, as a VM does. The instance has not stopped, so a job may
+// still be running in it: the caller decides what to do with it, and may keep
+// watching it.
+var ErrRunnerGone = errors.New("runner_gone")
 
 // InstanceReadiness is optional. Resource creation and readiness are distinct:
 // a returned ID stays tracked until readiness, work evidence or safe cleanup.

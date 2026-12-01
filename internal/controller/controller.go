@@ -674,7 +674,19 @@ func (s *ScaleSetController) reclaimBeforeStartWith(ctx context.Context, timeout
 func (s *ScaleSetController) watchInstance(ctx context.Context, watcher provider.InstanceWatcher, name, instanceID string) {
 	for {
 		err := watcher.WaitInstance(ctx, instanceID)
-		if ctx.Err() != nil || !s.instances.contains(name, instanceID) {
+		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, provider.ErrRunnerGone) {
+			// The instance still runs, so it stays watched: GitHub may say
+			// its runner holds a job, and it is asked again on the next report.
+			if !s.instances.tracked(name, instanceID) {
+				return
+			}
+			s.handleRunnerGone(name, instanceID)
+			continue
+		}
+		if !s.instances.contains(name, instanceID) {
 			return
 		}
 		if err == nil {
@@ -688,6 +700,22 @@ func (s *ScaleSetController) watchInstance(ctx context.Context, watcher provider
 		}
 	}
 	s.handleExit(ctx, name, instanceID)
+}
+
+// handleRunnerGone removes an instance whose runner process is gone while the
+// instance itself still runs. The check can be wrong and a job can outlive
+// the process that took it, so the runner is removed as one that looks idle:
+// GitHub is asked first, and a runner it says holds a job stays.
+func (s *ScaleSetController) handleRunnerGone(name, instanceID string) {
+	attempt, worked, marked := s.instances.markRunnerGone(name, instanceID)
+	if !marked {
+		return // already being removed
+	}
+	if !worked {
+		s.recordStartFailureFor(s.workCtx, "runner_exited_before_ready", attempt)
+	}
+	s.logger.Warn("Runner process is gone while its instance still runs; asking GitHub before removing it", slog.String("name", name))
+	s.signalReconcile()
 }
 
 func (s *ScaleSetController) handleExit(ctx context.Context, name, instanceID string) {

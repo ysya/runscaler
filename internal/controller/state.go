@@ -27,6 +27,7 @@ const (
 	reasonExited       = "exited"
 	reasonShutdown     = "shutdown"
 	reasonReadiness    = "readiness-failed"
+	reasonRunnerGone   = "runner-gone"
 )
 
 // jobRef identifies the job a runner picked up, for the removal log line.
@@ -208,6 +209,30 @@ func (r *instanceState) markExited(name, id string) (startAttempt, bool, bool, b
 	return i.attempt, unassigned, i.worked, true
 }
 
+// markRunnerGone starts the removal of a runner whose process is gone from an
+// instance that still runs. Nothing proves the runner holds no job, so this
+// is a removal of a runner that looks idle: GitHub is asked before the
+// instance is destroyed, and can restore the runner to busy.
+func (r *instanceState) markRunnerGone(name, id string) (attempt startAttempt, worked, marked bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i, ok := r.instances[name]
+	if !ok || i.id != id || (i.phase != instanceIdle && i.phase != instanceBusy) {
+		return startAttempt{}, false, false
+	}
+	i.phase = instanceRemoving
+	i.removeReason = reasonRunnerGone
+	return i.attempt, i.worked, true
+}
+
+// tracked reports whether name is still the instance id, in any phase.
+func (r *instanceState) tracked(name, id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i, ok := r.instances[name]
+	return ok && i.id == id
+}
+
 func (r *instanceState) hasWork(attempt startAttempt) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -302,10 +327,17 @@ func (r *instanceState) markBusy(name string, job jobRef) bool {
 }
 
 // isUnassignedRemoval reports a runner removed because it looked idle
-// (scale-down or drain), as opposed to one whose job finished.
+// (scale-down, drain, or a runner process that went missing), as opposed to
+// one whose job finished.
 func isUnassignedRemoval(instance *managedInstance) bool {
-	return instance.phase == instanceRemoving &&
-		(instance.removeReason == reasonScaledDown || instance.removeReason == reasonDrain || instance.removeReason == reasonReadiness)
+	if instance.phase != instanceRemoving {
+		return false
+	}
+	switch instance.removeReason {
+	case reasonScaledDown, reasonDrain, reasonReadiness, reasonRunnerGone:
+		return true
+	}
+	return false
 }
 
 // deregistration returns the GitHub runner ID to deregister before the

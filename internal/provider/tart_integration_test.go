@@ -246,8 +246,8 @@ func TestTartIntegration_WaitInstanceReportsRunnerThatDied(t *testing.T) {
 	began := time.Now()
 	deadCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if err := p.WaitInstance(deadCtx, instanceID); err != nil {
-		t.Fatalf("WaitInstance() = %v after the runner was killed, want nil", err)
+	if err := p.WaitInstance(deadCtx, instanceID); !errors.Is(err, ErrRunnerGone) {
+		t.Fatalf("WaitInstance() = %v after the runner was killed, want ErrRunnerGone", err)
 	}
 	t.Logf("runner reported gone %s after it was killed", time.Since(began).Round(time.Millisecond))
 	requireTartVMRunning(t, p, instanceID, "after the runner was reported gone")

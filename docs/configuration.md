@@ -184,7 +184,6 @@ log-level = "info"
 cpu = 4                  # CPU cores per VM (0 = use image default)
 memory = 8192            # Memory in MB per VM (0 = use image default)
 runner-dir = "/Users/admin/actions-runner"  # default
-pool-size = 2            # pre-warm 2 VMs for instant job pickup (~2s vs ~30s cold boot)
 # home = "/Volumes/Data/tart"          # TART_HOME for the tart CLI ("" = ~/.tart)
 # cache-budget = 80                    # cap OCI/IPSW cache to N GB via `tart prune` (0 = disabled)
 # cache-cleanup-interval = "24h"       # how often the prune sweep runs
@@ -199,11 +198,15 @@ pool-size = 2            # pre-warm 2 VMs for instant job pickup (~2s vs ~30s co
 
 runscaler detects each Tart image's guest OS at startup; no guest setting is
 needed. macOS guests share Apple's two-VM host limit: larger `max-runners`
-values are capped at 2. A `min-runners` or `pool-size` above 2, alone or summed
-across macOS scale sets, stops startup. Linux guests do not consume macOS
-permits. Each Linux scale set can run up to `max-runners` active VMs plus
-`pool-size` warm VMs; omitted `max-runners` defaults to 10. Set these values
-for the host's available CPU and memory.
+values are capped at 2. A `min-runners` above 2, alone or summed across macOS
+scale sets, stops startup. Linux guests do not consume macOS permits. Each
+Linux scale set can run up to `max-runners` VMs; omitted `max-runners` defaults
+to 10. Set these values for the host's available CPU and memory.
+
+A VM takes about half a minute to boot. To have a runner ready before its job
+arrives, set `min-runners`: a fixed count, or `auto` for one spare while there
+is demand. The `[tart] pool-size` setting and its `--tart-pool-size` flag have
+been removed, and a config that still sets `pool-size` does not load.
 
 <a id="linux-guests"></a>
 
@@ -600,7 +603,7 @@ max-runners = 2
 runner-image = "ghcr.io/cirruslabs/macos-golden-gate-xcode:latest"
 labels = ["self-hosted", "macOS"]
 [scaleset.tart]
-pool-size = 2
+cpu = 4
 ```
 
 ## CLI Flags
@@ -635,7 +638,6 @@ pool-size = 2
 | `--tart-cpu`        | `[tart] cpu`         | `0` (image default)                     | CPU cores per VM (Tart provider)                   |
 | `--tart-memory`     | `[tart] memory`      | `0` (image default)                     | Memory in MB per VM (Tart provider)                |
 | `--tart-runner-dir` | `[tart] runner-dir`  | `/Users/admin/actions-runner` (macOS), `/home/admin/actions-runner` (Linux) | Runner install directory inside Tart VM           |
-| `--tart-pool-size`  | `[tart] pool-size`   | `0`                                     | Number of pre-warmed VMs for instant job pickup   |
 | `--tart-net-bridged` | `[tart] net-bridged` | `""` (Tart's NAT)                      | Host interface to bridge each VM to               |
 | `--tart-net-softnet` | `[tart] net-softnet` | `false` (Tart's NAT) | Boot each VM with `tart run --net-softnet` (cannot be combined with net-bridged) |
 | `--tart-net-softnet-block` | `[tart] net-softnet-block` | `""` | Softnet rules passed verbatim to `tart run --net-softnet-block=` (requires net-softnet). Softnet admits guest traffic to the host gateway unless a rule such as `out @host` blocks it |
@@ -655,8 +657,7 @@ full list.
 
 Like GitLab Runner, `concurrent` limits runners across the manager, while
 `max-runners` is each scale set's local limit. The controller reserves global
-capacity before JIT/provider startup. Warm Tart VMs do not hold those leases
-and come on top of `concurrent`. Every scale set's `min-runners` floor is
+capacity before JIT/provider startup. Every scale set's `min-runners` floor is
 reserved before FIFO surplus capacity is handed out. With `concurrent = 0`,
 the limit is the sum of effective `max-runners` values after macOS caps.
 
@@ -676,6 +677,6 @@ Use the `provider` TOML key and `--provider` flag to select Docker or Tart.
 
 ## Tart clone free-space floor
 
-Set `[tart] clone-min-free-gb` to refuse clones below the specified available GiB on the Tart home filesystem; 0 disables the floor. Runtime cold starts check before requesting JIT and every actual clone rechecks. Ready warm VMs can still be used without cloning. Normal startup reconciles owned orphan VMs before guest inspection; dry run never performs that cleanup. If inspection still cannot clone, startup fails closed. Runtime refusals use existing retry backoff.
+Set `[tart] clone-min-free-gb` to refuse clones below the specified available GiB on the Tart home filesystem; 0 disables the floor. Each runner start checks before requesting JIT and every actual clone rechecks. Normal startup reconciles owned orphan VMs before guest inspection; dry run never performs that cleanup. If inspection still cannot clone, startup fails closed. Runtime refusals use existing retry backoff.
 
 The floor never prevents cache reclamation. If it refuses an optional mark-used clone, cleanup logs that protection failed and continues pruning caches, which may require re-pulling a runner image later. Local base VMs and active runner VMs remain outside cache pruning.

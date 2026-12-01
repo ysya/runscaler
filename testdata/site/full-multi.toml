@@ -56,6 +56,5 @@ github-app.installation-id = 123
 github-app.private-key-env = "RUNNER_APP_KEY"
 
 [scaleset.tart]
-pool-size = 1
 cache-cleanup = true
 cache-budget = 80

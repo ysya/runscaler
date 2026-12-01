@@ -57,8 +57,8 @@
 
       <section id="macos">
         <h2>Apple Silicon でジョブごとに新しい macOS ランナーを実行</h2>
-        <p>Xcode など、ジョブごとに新しい VM が必要な macOS ワークフローには Tart を使用します。Runscaler は用意したイメージを複製し、VM を起動して GitHub ランナーを登録します。ジョブ完了後には VM を削除します。任意のウォームプールで VM を事前に用意することもできます。</p>
-        <p>ホストには Tart をインストールした Apple Silicon Mac が必要です。互換性のある macOS/Xcode イメージを選び、ログイン中のユーザーの LaunchAgent として管理プロセスを実行します。macOS ゲストはホスト全体で同時に 2 台まで起動できます。イメージ、複製、待機 VM に必要な CPU、メモリ、ディスク容量を確保してください。</p>
+        <p>Xcode など、ジョブごとに新しい VM が必要な macOS ワークフローには Tart を使用します。Runscaler は用意したイメージを複製し、VM を起動して GitHub ランナーを登録します。ジョブ完了後には VM を削除します。</p>
+        <p>ホストには Tart をインストールした Apple Silicon Mac が必要です。互換性のある macOS/Xcode イメージを選び、ログイン中のユーザーの LaunchAgent として管理プロセスを実行します。macOS ゲストはホスト全体で同時に 2 台まで起動できます。イメージ、複製、待機ランナーに必要な CPU、メモリ、ディスク容量を確保してください。</p>
         <p>Tart は、同じ Apple Silicon ホスト上で、事前に準備した arm64 Linux ゲストイメージにも対応しています。Linux ゲストは macOS VM の起動枠を消費しませんが、実行容量はホストのリソースに依存します。Linux ホスト上で Tart バックエンドを実行できるという意味ではありません。</p>
         <p>まず <a href="https://github.com/ysya/runscaler/blob/main/docs/deployment.md#tart-prerequisites-macos">Tart の前提条件</a>を確認し、<a href="../configure/ja.html">設定ツールで Tart を選択</a>して、<a href="https://github.com/ysya/runscaler#macos-user-service">macOS のクイックスタート</a>に従ってください。イメージと GitHub ランナーのバージョンを固定し、保守してください。</p>
       </section>

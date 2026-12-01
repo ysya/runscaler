@@ -17,6 +17,9 @@ func TestRetiredCommandsAndFlagsAreUnavailable(t *testing.T) {
 	if runCommand.Flags().Lookup("backend") != nil {
 		t.Error("run still accepts --backend")
 	}
+	if runCommand.Flags().Lookup("tart-pool-size") != nil {
+		t.Error("run still accepts --tart-pool-size")
+	}
 	for _, c := range cmd.Commands() {
 		if c.Name() == "init" {
 			t.Fatal("retired init command is registered")

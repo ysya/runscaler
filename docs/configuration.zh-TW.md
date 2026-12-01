@@ -139,7 +139,6 @@ log-level = "info"
 cpu = 4                  # CPU cores per VM (0 = use image default)
 memory = 8192            # Memory in MB per VM (0 = use image default)
 runner-dir = "/Users/admin/actions-runner"  # default
-pool-size = 2            # pre-warm 2 VMs for instant job pickup (~2s vs ~30s cold boot)
 # home = "/Volumes/Data/tart"          # TART_HOME for the tart CLI ("" = ~/.tart)
 # cache-budget = 80                    # cap OCI/IPSW cache to N GB via `tart prune` (0 = disabled)
 # cache-cleanup-interval = "24h"       # how often the prune sweep runs
@@ -150,10 +149,13 @@ pool-size = 2            # pre-warm 2 VMs for instant job pickup (~2s vs ~30s co
 
 runscaler 會在啟動時從 Tart 映像檔偵測 guest OS，無須新增設定。macOS guest
 共用每台主機兩台 VM 的上限；`max-runners` 大於 2 時會限制為 2。
-macOS 規模集的 `min-runners` 或 `pool-size`，個別或合計超過 2 時會停止啟動。
-Linux guest 不占 macOS 名額；每組最多執行 `max-runners` 台使用中的 VM，另加
-`pool-size` 台預熱 VM。省略 `max-runners` 時預設為 10，請依主機 CPU 與記憶體
-調整。
+macOS 規模集的 `min-runners`，個別或合計超過 2 時會停止啟動。
+Linux guest 不占 macOS 名額；每組最多執行 `max-runners` 台 VM。省略
+`max-runners` 時預設為 10，請依主機 CPU 與記憶體調整。
+
+VM 開機大約需要半分鐘。若希望工作送達前就有 runner 待命，請設定
+`min-runners`：固定數量，或以 `auto` 在有需求時多備一台。`[tart] pool-size`
+設定與 `--tart-pool-size` 旗標已移除，仍設定 `pool-size` 的設定檔將無法載入。
 
 <a id="linux-guests"></a>
 
@@ -390,7 +392,7 @@ max-runners = 2
 runner-image = "ghcr.io/cirruslabs/macos-golden-gate-xcode:latest"
 labels = ["self-hosted", "macOS"]
 [scaleset.tart]
-pool-size = 2
+cpu = 4
 ```
 
 <a id="cli-flags"></a>
@@ -427,7 +429,6 @@ pool-size = 2
 | `--tart-cpu` | `[tart] cpu` | `0`（映像檔預設值） | 每個 VM 的 CPU 核心數（Tart 供應器） |
 | `--tart-memory` | `[tart] memory` | `0`（映像檔預設值） | 每個 VM 的記憶體大小，單位為 MB（Tart 供應器） |
 | `--tart-runner-dir` | `[tart] runner-dir` | `/Users/admin/actions-runner`（macOS）、`/home/admin/actions-runner`（Linux） | Tart VM 內的 runner 安裝目錄 |
-| `--tart-pool-size` | `[tart] pool-size` | `0` | 預先暖機、可立即接收工作的 VM 數量 |
 | `--tart-net-bridged` | `[tart] net-bridged` | `""`（Tart 的 NAT） | 每個 VM 要橋接至的主機介面 |
 | `--tart-net-softnet` | `[tart] net-softnet` | `false` | 啟用 Tart Softnet 網路隔離；不可與橋接同時使用 |
 | `--tart-net-softnet-block` | `[tart] net-softnet-block` | `""` | 原樣傳遞封鎖規則；如 `out @host` 可封鎖預設允許的主機閘道，需要啟用 Softnet |
@@ -443,7 +444,7 @@ pool-size = 2
 
 適用於整個程序的 `drain-timeout` 與進階調校設定鍵（清理、Actions 快取、隔離）刻意設計為只能透過設定檔設定；完整清單請見 `config.example.toml`。
 
-與 GitLab Runner 相同，`concurrent` 限制管理程序內的 runner 總數，`max-runners` 則是各規模集的個別上限。控制器會在 JIT／供應器啟動前預留全域容量。Tart 預熱 VM 不持有此容量租約，因此數量會加在 `concurrent` 之外。系統會先預留各組 `min-runners` 下限所需的容量，再以先進先出（FIFO）順序分配剩餘容量。`concurrent = 0` 會使用套用 macOS 限制後的有效 `max-runners` 總和。
+與 GitLab Runner 相同，`concurrent` 限制管理程序內的 runner 總數，`max-runners` 則是各規模集的個別上限。控制器會在 JIT／供應器啟動前預留全域容量。系統會先預留各組 `min-runners` 下限所需的容量，再以先進先出（FIFO）順序分配剩餘容量。`concurrent = 0` 會使用套用 macOS 限制後的有效 `max-runners` 總和。
 
 設定 `min-runners = "auto"`（或使用 `--min-runners auto`）後，規模集會在有第一個 job 時才啟動 runner。有已分派的 job 時，會多準備一台給下一個 job。需求降為零後，會保留一台五分鐘，再縮回零。期間有新需求，就從下一次歸零時重新計時。每台 runner 仍只執行一個 job。備用 runner 計入規模集和全域上限，可能占用其他規模集需要的名額。自動模式預留的全域名額為零。填入整數可指定常駐待命數，預設為零。
 
@@ -459,7 +460,7 @@ Softnet 預設仍允許 VM 存取主機閘道。若要封鎖，設定 `net-softn
 
 ## Tart clone 磁碟空間下限
 
-`[tart] clone-min-free-gb` 指定 Tart 主目錄所在檔案系統必須保留的可用 GiB；預設 0 表示停用。冷啟動會先檢查，再要求 GitHub 產生 JIT，實際 clone 前也會再次檢查。已就緒的預熱 VM 不需要 clone，仍可使用。
+`[tart] clone-min-free-gb` 指定 Tart 主目錄所在檔案系統必須保留的可用 GiB；預設 0 表示停用。每次啟動 runner 都會先檢查，再要求 GitHub 產生 JIT，實際 clone 前也會再次檢查。
 
 一般啟動會先清理孤兒 VM，再檢查 guest OS；dry run 不執行此清理。清理後仍不足以建立檢查 clone 時會拒絕啟動。執行中的供應失敗沿用既有退避重試。
 

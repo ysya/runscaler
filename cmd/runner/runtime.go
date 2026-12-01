@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"log/slog"
 	"time"
 
@@ -79,13 +78,9 @@ type managerDeps struct {
 
 // newProvider builds this scale set's instance provider from the part
 // newScaleSetRuntimes gave it. It is the one place a provider is constructed.
-// For Tart it also starts the warm pool, so call it once, when the controller
-// is about to run.
-func (rt *scaleSetRuntime) newProvider(ctx context.Context, deps managerDeps) provider.InstanceProvider {
+func (rt *scaleSetRuntime) newProvider(deps managerDeps) provider.InstanceProvider {
 	if rt.tart != nil {
-		tb := provider.NewTartProviderWithCoordinator(rt.config, rt.logger, rt.tart.host, rt.tart.guest)
-		tb.StartPool(ctx) // starts warm pool if tart-pool-size > 0
-		return tb
+		return provider.NewTartProviderWithCoordinator(rt.config, rt.logger, rt.tart.host, rt.tart.guest)
 	}
 	dp := provider.NewDockerProviderWithCoordinator(rt.config, rt.docker.client, rt.logger, rt.docker.pulls)
 	dp.EnableDiagnosticLogs(deps.captureLogs && deps.diagnostics != nil)

@@ -5,11 +5,11 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestOwnsTartVMAcceptsOnlyRunnerGeneratedLocalNames(t *testing.T) {
-	for _, name := range []string{NewRunnerName(), poolVMName(1, time.UnixMilli(1778066579017)), KeepVMName()} {
+	// "pool-1-..." is how older releases named warm-pool VMs.
+	for _, name := range []string{NewRunnerName(), "pool-1-1778066579017", KeepVMName()} {
 		if !OwnsTartVM(TartVM{Name: name, Source: "local"}) {
 			t.Errorf("generated name %q not recognised", name)
 		}

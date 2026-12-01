@@ -34,6 +34,14 @@ func rejectRetiredKeys(settings map[string]any) error {
 		}
 	}
 
+	// The warm pool was removed. A runner kept ready by min-runners is already
+	// online when its job arrives, which a pre-booted VM was not.
+	if tart, _ := settings["tart"].(map[string]any); tart != nil {
+		if _, exists := tart["pool-size"]; exists {
+			return errors.New(`config key "tart.pool-size" has been removed; remove it and set min-runners to keep runners ready`)
+		}
+	}
+
 	for _, key := range []struct{ table, old, current string }{
 		{"", "backend", "provider"},
 		{"docker", "shared-volume-ttl", "shared-volume-max-age"},

@@ -7,14 +7,14 @@ import (
 )
 
 func TestTypedSyncMapZeroValueAndReplacement(t *testing.T) {
-	var m typedSyncMap[string, *warmVM]
+	var m typedSyncMap[string, *runnerVM]
 	if got, ok := m.Load("vm"); ok || got != nil {
 		t.Fatalf("missing entry = %v, %v", got, ok)
 	}
 	if got, ok := m.LoadAndDelete("vm"); ok || got != nil {
 		t.Fatalf("missing removal = %v, %v", got, ok)
 	}
-	first, second := &warmVM{name: "first"}, &warmVM{name: "second"}
+	first, second := &runnerVM{name: "first"}, &runnerVM{name: "second"}
 	m.Store("vm", first)
 	if got, ok := m.Load("vm"); !ok || got != first {
 		t.Fatalf("stored entry = %v, %v", got, ok)
@@ -43,8 +43,8 @@ func TestTypedSyncMapPreservesPresentNil(t *testing.T) {
 }
 
 func TestTypedSyncMapConcurrentLoadAndDeleteIsAtomic(t *testing.T) {
-	var m typedSyncMap[string, *warmVM]
-	vm := &warmVM{name: "shared"}
+	var m typedSyncMap[string, *runnerVM]
+	vm := &runnerVM{name: "shared"}
 	m.Store("vm", vm)
 	var winners atomic.Int32
 	var wg sync.WaitGroup

@@ -89,11 +89,6 @@ func TestApplyTartGuestLimits_RejectsWhatAppleCannotRun(t *testing.T) {
 		ss.MinRunners.Fixed = n
 		return ss
 	}
-	withPool := func(name string, n int) config.ScaleSetConfig {
-		ss := tartSet(name, "macos-image", 10)
-		ss.Tart.PoolSize = n
-		return ss
-	}
 	macOS := map[string]provider.TartGuest{"a": provider.TartGuestMacOS, "b": provider.TartGuestMacOS}
 	tests := []struct {
 		name string
@@ -101,9 +96,7 @@ func TestApplyTartGuestLimits_RejectsWhatAppleCannotRun(t *testing.T) {
 		want string // "" means no problem
 	}{
 		{name: "min-runners above two", sets: []config.ScaleSetConfig{withMin("a", 3)}, want: `scaleset[0] "a": min-runners is 3`},
-		{name: "pool-size above two", sets: []config.ScaleSetConfig{withPool("a", 3)}, want: `scaleset[0] "a": tart pool-size is 3`},
 		{name: "combined min-runners", sets: []config.ScaleSetConfig{withMin("a", 1), withMin("b", 2)}, want: "combined min-runners of macOS guest scale sets is 3"},
-		{name: "combined pool-size", sets: []config.ScaleSetConfig{withPool("a", 2), withPool("b", 1)}, want: "combined tart pool-size of macOS guest scale sets is 3"},
 		{name: "two warm macOS runners", sets: []config.ScaleSetConfig{withMin("a", 1), withMin("b", 1)}},
 	}
 	for _, tt := range tests {
@@ -124,7 +117,7 @@ func TestApplyTartGuestLimits_RejectsWhatAppleCannotRun(t *testing.T) {
 
 func TestApplyTartGuestLimits_LeavesLinuxAndUninspectedGuestsAlone(t *testing.T) {
 	linux := tartSet("linux", "linux-image", 6)
-	linux.MinRunners.Fixed, linux.Tart.PoolSize = 4, 3
+	linux.MinRunners.Fixed = 4
 	unknown := tartSet("unknown", "not-pulled", 10)
 	unknown.MinRunners.Fixed = 5
 	runtimes := tartRuntimes(map[string]provider.TartGuest{"linux": provider.TartGuestLinux}, linux, unknown)

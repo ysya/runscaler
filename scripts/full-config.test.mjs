@@ -173,7 +173,7 @@ test('multi-scale-set config keeps global and nested tables in their proper scop
   const state = base();
   const tart = baseSet();
   tart.set = { ...tart.set, name: 'macos-runners', provider: 'tart', 'max-runners': '2', 'runner-image': 'ghcr.io/cirruslabs/macos-golden-gate-xcode:latest', auth: 'app', 'client-id': 'Iv1.example', 'installation-id': '123', 'app-key-source': 'env', 'key-env': 'RUNNER_APP_KEY' };
-  tart.tart = { 'pool-size': '1', 'cache-budget': '80', 'cache-cleanup': 'true' };
+  tart.tart = { 'cache-budget': '80', 'cache-cleanup': 'true' };
   state.scaleSets.push(tart);
   state.global.concurrent = '12';
   const toml = generateFullConfig(state);
@@ -345,20 +345,10 @@ test('the builder does not cap Tart scale sets, because it cannot see the guest'
     scale.set.provider = 'tart';
     scale.set['max-runners'] = '6';
     scale.set['min-runners'] = '3';
-    scale.tart['pool-size'] = '3';
   }
   const toml = generateFullConfig(state);
   assert.match(toml, /max-runners = 6/u);
   assert.match(toml, /min-runners = 3/u);
-  assert.match(toml, /pool-size = 3/u);
-});
-
-test('a Tart warm pool still cannot exceed its own max-runners', () => {
-  const state = base();
-  state.scaleSets[0].set.provider = 'tart';
-  state.scaleSets[0].set['max-runners'] = '2';
-  state.scaleSets[0].tart['pool-size'] = '3';
-  fieldError(state, 'tart', 'pool-size');
 });
 
 test('generated mixed-provider TOML matches the Go-validated fixture', () => {
@@ -371,7 +361,7 @@ test('generated mixed-provider TOML matches the Go-validated fixture', () => {
   state.scaleSets[0].retry = { initial: '5s', max: '1m', 'cooldown-after': '5', cooldown: '5m' };
   const tart = baseSet();
   tart.set = { ...tart.set, name: 'macos-runners', provider: 'tart', 'max-runners': '2', 'runner-image': 'ghcr.io/cirruslabs/macos-golden-gate-xcode:latest', auth: 'app', 'client-id': 'Iv1.example', 'installation-id': '123', 'app-key-source': 'env', 'key-env': 'RUNNER_APP_KEY' };
-  tart.tart = { 'pool-size': '1', 'cache-cleanup': 'true', 'cache-budget': '80' };
+  tart.tart = { 'cache-cleanup': 'true', 'cache-budget': '80' };
   state.scaleSets.push(tart);
   const fixture = readFileSync(new URL('../testdata/site/full-multi.toml', import.meta.url), 'utf8');
   assert.equal(generateFullConfig(state), fixture);
@@ -386,7 +376,6 @@ test('generated multi-Tart TOML matches the Go-validated fixture', () => {
     scale.set.provider = 'tart';
     scale.set['max-runners'] = '2';
     scale.set['min-runners'] = '1';
-    scale.tart['pool-size'] = '1';
   }
   const fixture = readFileSync(new URL('../testdata/site/multi-tart.toml', import.meta.url), 'utf8');
   assert.equal(generateFullConfig(state), fixture);

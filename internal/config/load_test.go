@@ -661,7 +661,6 @@ home = "/Volumes/tart"
 runner-dir = "/Users/admin/actions-runner"
 cpu = 4
 memory = 8192
-pool-size = 1
 cache-cleanup = true
 cache-max-age = "168h"
 cache-budget = 80

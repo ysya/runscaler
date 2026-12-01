@@ -228,10 +228,10 @@ func newLinuxTestTartProvider(cmd *mockCommandRunner, vmLimit int) *TartProvider
 }
 
 func TestNewTartProvider_VMBoundOnlyForLinuxGuests(t *testing.T) {
-	ss := config.ScaleSetConfig{RunnerImage: "ubuntu-runner", MaxRunners: 3, Tart: config.TartConfig{PoolSize: 1}}
+	ss := config.ScaleSetConfig{RunnerImage: "ubuntu-runner", MaxRunners: 3}
 	logger := slog.New(slog.DiscardHandler)
-	if p := NewTartProviderWithCoordinator(ss, logger, NewTartHostCoordinator(2), TartGuestLinux); cap(p.vmSlots) != 4 {
-		t.Errorf("Linux VM bound = %d, want max-runners + pool-size = 4", cap(p.vmSlots))
+	if p := NewTartProviderWithCoordinator(ss, logger, NewTartHostCoordinator(2), TartGuestLinux); cap(p.vmSlots) != 3 {
+		t.Errorf("Linux VM bound = %d, want max-runners = 3", cap(p.vmSlots))
 	}
 	if p := NewTartProviderWithCoordinator(ss, logger, NewTartHostCoordinator(2), TartGuestMacOS); p.vmSlots != nil {
 		t.Error("macOS providers must keep today's bound and get no VM semaphore")
@@ -317,7 +317,7 @@ func TestTartProvider_LinuxVMSlotIsHeldUntilTheVMStops(t *testing.T) {
 	p.vmSlots <- struct{}{}
 	slot, _ := p.coordinator.acquire(context.Background(), TartGuestLinux)
 	done := make(chan struct{})
-	vm := &warmVM{name: "runner-abc", cancel: func() {}, done: done, slot: slot}
+	vm := &runnerVM{name: "runner-abc", cancel: func() {}, done: done, slot: slot}
 
 	p.destroyVM(vm)
 	if len(p.vmSlots) != 1 {
@@ -329,21 +329,6 @@ func TestTartProvider_LinuxVMSlotIsHeldUntilTheVMStops(t *testing.T) {
 	}
 	if len(p.vmSlots) != 0 {
 		t.Fatal("the place was not returned after the VM stopped")
-	}
-}
-
-// One active and one warm VM, as a macOS scale set with max-runners = 1 and
-// pool-size = 1 runs today.
-func TestTartProvider_MacOSProviderMayHoldBothPermitsWithMaxRunnersOne(t *testing.T) {
-	ss := config.ScaleSetConfig{RunnerImage: "macos-image", MaxRunners: 1, Tart: config.TartConfig{PoolSize: 1}}
-	p := NewTartProviderWithCoordinator(ss, slog.New(slog.DiscardHandler), NewTartHostCoordinator(2), TartGuestMacOS)
-	p.cmd = networkCmdRunner(routeGetHostNoVPN)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	for _, name := range []string{"runner-a", "pool-0-1"} {
-		if _, err := p.bootVM(ctx, name); err != nil {
-			t.Fatalf("%s could not boot beside the other VM: %v", name, err)
-		}
 	}
 }
 
@@ -395,7 +380,7 @@ func TestTartProvider_RemoveFailureReleasesLinuxBoundWhenVMStops(t *testing.T) {
 	p.vmSlots <- struct{}{}
 	slot, _ := p.coordinator.acquire(context.Background(), TartGuestLinux)
 	done := make(chan struct{})
-	vm := &warmVM{name: "runner-abc", cancel: func() {}, done: done, slot: slot}
+	vm := &runnerVM{name: "runner-abc", cancel: func() {}, done: done, slot: slot}
 	p.activeVMs.Store(vm.name, vm)
 	if err := p.RemoveInstance(context.Background(), vm.name); err == nil {
 		t.Fatal("cleanup failure was hidden")

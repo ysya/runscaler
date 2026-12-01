@@ -57,8 +57,8 @@
 
       <section id="macos">
         <h2>Ephemeral macOS runners on Apple Silicon</h2>
-        <p>Use Tart for Xcode and other macOS workflows that need a fresh VM per job. Runscaler clones a prepared image, starts the VM, registers its GitHub runner, and removes the VM afterward. Optional warm pools prepare VMs ahead of work.</p>
-        <p>The host must be an Apple Silicon Mac with Tart installed. Select a compatible macOS/Xcode image and run the manager as a logged-in user through a LaunchAgent. macOS guests share a host-wide limit of two running VMs. Plan CPU, memory, and disk capacity for images, clones, and warm VMs.</p>
+        <p>Use Tart for Xcode and other macOS workflows that need a fresh VM per job. Runscaler clones a prepared image, starts the VM, registers its GitHub runner, and removes the VM afterward.</p>
+        <p>The host must be an Apple Silicon Mac with Tart installed. Select a compatible macOS/Xcode image and run the manager as a logged-in user through a LaunchAgent. macOS guests share a host-wide limit of two running VMs. Plan CPU, memory, and disk capacity for images, clones, and idle runners.</p>
         <p>Tart also supports prepared arm64 Linux guest images on the same Apple Silicon host. Linux guests do not consume the macOS VM permits; their capacity still depends on the host's resources. This does not provide a Tart backend on Linux hosts.</p>
         <p>Start with the <a href="https://github.com/ysya/runscaler/blob/main/docs/deployment.md#tart-prerequisites-macos">Tart prerequisites</a>, then <a href="../configure/">choose Tart in the config builder</a> and follow the <a href="https://github.com/ysya/runscaler#macos-user-service">macOS quick start</a>. Pin and maintain your image and GitHub runner version.</p>
       </section>

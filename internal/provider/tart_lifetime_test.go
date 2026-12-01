@@ -60,7 +60,7 @@ func newLiveVMProvider(results map[string]cmdResult) (*TartProvider, *liveVMRunn
 	return p, cmd
 }
 
-func startLiveVM(t *testing.T, p *TartProvider) (string, *warmVM) {
+func startLiveVM(t *testing.T, p *TartProvider) (string, *runnerVM) {
 	t.Helper()
 	instanceID, err := p.StartInstance(context.Background(), "runner-abc", "mock-jit-config")
 	if err != nil {
@@ -73,7 +73,7 @@ func startLiveVM(t *testing.T, p *TartProvider) (string, *warmVM) {
 	return instanceID, vm
 }
 
-func waitVMExit(t *testing.T, vm *warmVM, what string) {
+func waitVMExit(t *testing.T, vm *runnerVM, what string) {
 	t.Helper()
 	select {
 	case <-vm.done:
@@ -231,47 +231,6 @@ func TestTartProvider_ShutdownEndsVMOfStartStillInFlight(t *testing.T) {
 	}
 }
 
-// A pool worker that is stuck must not hold Shutdown past its deadline: the
-// controller gives every scale set one bounded shutdown, and the VMs in the
-// pool and in use are cleaned up after this wait.
-func TestTartProvider_ShutdownDeadlineBoundsWaitForPoolWorkers(t *testing.T) {
-	release := make(chan struct{})
-	p, cmd := newGatedBootProvider(func(context.Context) { <-release })
-	t.Cleanup(func() { close(release); p.poolWg.Wait() })
-	p.poolSize = 1
-	p.StartPool(context.Background())
-	cmd.waitAtGate(t)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	shutdownWithin(t, p, ctx, time.Second)
-
-	if n := cmd.running.Load(); n != 0 {
-		t.Fatalf("%d warm VM(s) still running after Shutdown", n)
-	}
-}
-
-// A pool worker whose VM finishes booting as the pool stops either destroys
-// the VM or hands it over, a coin toss. Shutdown must find a VM handed over
-// then, or its clone stays on disk. The loop gives the handover its chance.
-func TestTartProvider_ShutdownDeletesWarmVMHandedOverAsPoolStops(t *testing.T) {
-	for i := range 40 {
-		p, cmd := newGatedBootProvider(func(ctx context.Context) { <-ctx.Done() })
-		p.poolSize = 1
-		p.StartPool(context.Background())
-		cmd.waitAtGate(t)
-
-		shutdownWithin(t, p, context.Background(), time.Second)
-
-		if n := cmd.running.Load(); n != 0 {
-			t.Fatalf("iteration %d: %d warm VM(s) still running after Shutdown", i, n)
-		}
-		if n := cmd.callCount("tart delete"); n != 1 {
-			t.Fatalf("iteration %d: warm VM deleted %d times, want 1", i, n)
-		}
-	}
-}
-
 // deadlineRunner counts the `tart delete` commands that could run forever.
 type deadlineRunner struct {
 	*mockCommandRunner
@@ -285,8 +244,7 @@ func (r *deadlineRunner) Run(ctx context.Context, name string, args ...string) (
 	return r.mockCommandRunner.Run(ctx, name, args...)
 }
 
-// A pool worker runs this cleanup while Shutdown waits for it, and a start
-// runs it while a drain waits for the start.
+// A start runs this cleanup while a drain waits for the start.
 func TestTartProvider_CloneCleanupAfterFailedConfigureIsBounded(t *testing.T) {
 	cmd := &deadlineRunner{mockCommandRunner: &mockCommandRunner{results: map[string]cmdResult{
 		"tart set": {err: errors.New("set failed")},

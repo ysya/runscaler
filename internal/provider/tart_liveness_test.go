@@ -127,11 +127,39 @@ func TestTartProvider_WaitInstanceToleratesRunnerRestart(t *testing.T) {
 	}
 }
 
-// A check that could not be made says nothing about the runner.
+// A check that could not be made says nothing about the runner, so a guest
+// that cannot be reached for a while is not a runner that is gone.
 func TestTartProvider_WaitInstanceIgnoresChecksThatFailed(t *testing.T) {
-	p, cmd, instanceID := startWatchedVM(t, errGuestUnreachable)
+	var answers []error
+	for range 2 {
+		for range runnerUncheckedAfter - 1 {
+			answers = append(answers, errGuestUnreachable)
+		}
+		answers = append(answers, nil)
+	}
+	p, cmd, instanceID := startWatchedVM(t, answers...)
 
 	if err := watchUntilChecked(t, p, cmd, instanceID); !errors.Is(err, context.Canceled) {
-		t.Fatalf("WaitInstance() = %v, want it to keep watching when the guest cannot be asked", err)
+		t.Fatalf("WaitInstance() = %v, want it to keep watching when the guest cannot be asked for a while", err)
+	}
+}
+
+// A guest that can never be asked again would hide a dead runner for good,
+// and its VM would count as capacity for as long as it runs. After many
+// checks in a row could not be made, the runner is reported like one that is
+// gone, which makes the caller ask GitHub about it.
+func TestTartProvider_WaitInstanceReportsRunnerThatCanNoLongerBeChecked(t *testing.T) {
+	p, cmd, instanceID := startWatchedVM(t, errGuestUnreachable)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := p.WaitInstance(ctx, instanceID); !errors.Is(err, ErrRunnerGone) {
+		t.Fatalf("WaitInstance() = %v, want ErrRunnerGone once the runner could not be checked for long", err)
+	}
+	if n := cmd.checks.Load(); n < runnerUncheckedAfter {
+		t.Fatalf("runner reported after %d failed checks, want at least %d", n, runnerUncheckedAfter)
+	}
+	if cmd.killed(t, instanceID) {
+		t.Fatal("the provider ended the VM itself; removal is the controller's to order")
 	}
 }

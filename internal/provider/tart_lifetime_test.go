@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -431,5 +432,66 @@ func TestTartProvider_UnreachableGuestAfterRunnerConnectedKeepsVM(t *testing.T) 
 	}
 	if n := live.callCount("tart delete"); n != 0 {
 		t.Fatalf("VM deleted %d times", n)
+	}
+}
+
+// startCommandRunner holds the command that launches the runner until its
+// context ends, as a `tart exec` whose reply is still on its way does.
+type startCommandRunner struct {
+	*liveVMRunner
+	launching chan struct{}
+}
+
+func (r *startCommandRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if name == "tart" && len(args) > 4 && args[0] == "exec" && args[2] == "sh" && strings.Contains(args[4], "nohup") {
+		close(r.launching)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return r.liveVMRunner.Run(ctx, name, args...)
+}
+
+// The command that launches the runner can have run in the guest while its
+// reply has not reached the host. A drain that cancels the start then cannot
+// tell whether a runner is up. The VM must go back to the controller, which
+// asks GitHub, as it does for a start cancelled a moment later.
+func TestTartProvider_StartCancelledWhileRunnerIsBeingLaunchedKeepsVM(t *testing.T) {
+	p, live := newLiveVMProvider(nil)
+	cmd := &startCommandRunner{liveVMRunner: live, launching: make(chan struct{})}
+	p.cmd = cmd
+	startCtx, drain := context.WithCancel(context.Background())
+	defer drain()
+	go func() { <-cmd.launching; drain() }()
+
+	instanceID, err := p.StartInstance(startCtx, "runner-abc", "mock-jit-config")
+	if err != nil {
+		t.Fatalf("StartInstance() error although the runner may have been launched: %v", err)
+	}
+	t.Cleanup(func() { p.Shutdown(context.Background()) })
+	if live.killed(t, instanceID) {
+		t.Fatal("VM ended when the start was cancelled")
+	}
+	if _, ok := p.activeVMs.Load(instanceID); !ok {
+		t.Fatal("VM is not tracked, so nothing can remove it")
+	}
+}
+
+// While a runner starts, a check that cannot reach the guest says nothing
+// about it. The runner may already be connecting, so the start keeps looking
+// for the ready line rather than destroying the VM.
+func TestTartProvider_UnreachableGuestWhileRunnerStartsDoesNotFailTheStart(t *testing.T) {
+	unreachable := cmdResult{err: errors.New("tart exec: guest agent is not reachable")}
+	p, live := newLiveVMProvider(nil)
+	live.sequences = map[string][]cmdResult{
+		"tart exec runner-abc pgrep -f Runner.Listener": {unreachable, unreachable},
+	}
+
+	instanceID, err := p.StartInstance(context.Background(), "runner-abc", "mock-jit-config")
+	if err != nil {
+		t.Fatalf("StartInstance() error: %v", err)
+	}
+	t.Cleanup(func() { p.Shutdown(context.Background()) })
+	if live.killed(t, instanceID) {
+		t.Fatal("VM ended although only a check on its runner failed")
 	}
 }

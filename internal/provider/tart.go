@@ -696,14 +696,22 @@ func tartCloneNameTaken(err error) bool {
 // runner process: the runner is briefly absent while it restarts to update
 // itself. Each check is a `tart exec` round trip, bounded by
 // runnerCheckTimeout.
+//
+// A check that could not reach the guest counts as neither. A guest that
+// stays unreachable would hide a dead runner for good, so after
+// runnerUncheckedAfter such checks in a row, about five minutes, the runner
+// is reported as well. Reporting is safe to do on little evidence: the
+// caller asks GitHub before it removes anything.
 const (
 	defaultRunnerWatchPoll = 20 * time.Second
 	runnerGoneAfter        = 3
+	runnerUncheckedAfter   = 15
 	runnerCheckTimeout     = 10 * time.Second
 )
 
 // WaitInstance returns nil once the VM has stopped, and ErrRunnerGone once the
-// runner inside a VM that still runs is gone. A VM keeps running when its
+// runner inside a VM that still runs is gone or can no longer be checked. A VM
+// keeps running when its
 // runner dies, so watching the VM alone would count a dead idle runner as
 // capacity for good. The two results differ because only a stopped VM is
 // certain to hold no job. The VM is left running: removing it is the caller's
@@ -715,7 +723,7 @@ func (p *TartProvider) WaitInstance(ctx context.Context, instanceID string) erro
 	}
 	poll := time.NewTicker(cmp.Or(p.runnerWatchPoll, defaultRunnerWatchPoll))
 	defer poll.Stop()
-	missing := 0
+	missing, unchecked := 0, 0
 	for {
 		select {
 		case <-vm.done:
@@ -730,13 +738,20 @@ func (p *TartProvider) WaitInstance(ctx context.Context, instanceID string) erro
 		switch {
 		case err != nil:
 			// The guest could not be asked, which says nothing about the runner.
+			unchecked++
 		case alive:
-			missing = 0
+			missing, unchecked = 0, 0
 		default:
 			missing++
+			unchecked = 0
 		}
 		if missing >= runnerGoneAfter {
 			p.logger.Warn("Runner process is gone while its VM still runs", slog.String("name", instanceID))
+			return ErrRunnerGone
+		}
+		if unchecked >= runnerUncheckedAfter {
+			p.logger.Warn("Runner could not be checked for a while; its VM still runs",
+				slog.String("name", instanceID), slog.Int("failedChecks", unchecked), slog.Any("error", err))
 			return ErrRunnerGone
 		}
 	}
@@ -903,6 +918,12 @@ func (p *TartProvider) runRunner(ctx context.Context, vmName, jitConfig string) 
 	}
 
 	if _, err := p.cmd.Run(ctx, "tart", "exec", vmName, "sh", "-c", runnerStartCmd(runScript, jitConfigPath)); err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			// A drain cancelled the start while this command was in flight. It
+			// may have run in the guest without its reply reaching the host,
+			// so a runner may be up. Hand the VM over, as below.
+			return nil
+		}
 		return fmt.Errorf("failed to start runner on %s: %w", vmName, err)
 	}
 
@@ -935,10 +956,13 @@ func (p *TartProvider) waitRunnerListening(ctx context.Context, vmName string) e
 			return err
 		}
 		alive, err := p.runnerAlive(ctx, vmName)
-		if err != nil {
+		if err != nil && ctx.Err() != nil {
 			return fmt.Errorf("runner readiness check failed on %s: %w", vmName, err)
 		}
-		if !alive {
+		// A check that could not reach the guest says nothing about the
+		// runner, which may be connecting right now. Keep looking for its
+		// ready line; the timeout below ends a start that never shows one.
+		if err == nil && !alive {
 			// Guest-agent startup and Runner.Listener creation are asynchronous.
 			// A missing process before any log exists is not evidence of failure.
 			if log := p.runnerLogTail(ctx, vmName); strings.TrimSpace(log) != "" {

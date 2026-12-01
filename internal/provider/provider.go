@@ -38,7 +38,8 @@ type InstanceWatcher interface {
 }
 
 // ErrRunnerGone is returned by WaitInstance for an instance that outlives its
-// runner process, as a VM does. The instance has not stopped, so a job may
+// runner process, as a VM does, or whose runner could not be checked for so
+// long that it has to be doubted. The instance has not stopped, so a job may
 // still be running in it: the caller decides what to do with it, and may keep
 // watching it.
 var ErrRunnerGone = errors.New("runner_gone")

@@ -25,8 +25,7 @@ type ScaleSetClient interface {
 	RemoveRunner(ctx context.Context, runnerID int64) error
 }
 
-// DiskChecker is the pre-job-start disk-pressure check startInstanceWithLease
-// consults
+// DiskChecker is the pre-job-start disk-pressure check provision consults
 // before generating a JIT config for a new runner. internal/diskguard.Guard
 // satisfies it: NeedsReclaim is a cheap per-filesystem statfs (no volume
 // walking, no Measure), Sweep does the actual reclaim work when needed.
@@ -72,6 +71,8 @@ type ScaleSetController struct {
 	cancelWork         context.CancelFunc
 	workerWG           sync.WaitGroup
 	cleanupWG          sync.WaitGroup
+	startWG            sync.WaitGroup // the one start in flight; see reconcileOne
+	startInFlight      atomic.Bool
 	observerWG         sync.WaitGroup
 	stopOnce           sync.Once
 	draining           atomic.Bool
@@ -104,7 +105,7 @@ func WithAutoMinRunners() Option {
 }
 
 // WithDiskChecker wires a pre-job-start disk-pressure check into the
-// ScaleSetController: startInstanceWithLease consults it before starting a
+// ScaleSetController: provision consults it before starting a
 // new runner and reclaims first if free space is low. Omitting this option
 // (the default) leaves diskChecker nil, so the check is skipped entirely.
 func WithDiskChecker(c DiskChecker) Option {
@@ -230,7 +231,7 @@ func (s *ScaleSetController) HandleJobCompleted(ctx context.Context, jobInfo *sc
 	s.desiredMu.Unlock()
 	if !ready {
 		// The provider has started the runner but has not returned its instance
-		// ID yet. startInstanceWithLease observes the removing phase and
+		// ID yet. provision observes the removing phase and
 		// completes cleanup.
 		return nil
 	}
@@ -259,6 +260,13 @@ func (s *ScaleSetController) reconcileLoop() {
 // reconcileOne claims at most one cleanup or starts at most one runner.
 // Returning true asks the loop to immediately re-evaluate work; false means it
 // should sleep until signalled.
+//
+// Provider and GitHub I/O never runs on the reconciler. A start can wait in
+// the provider for host capacity that only a removal returns, and only the
+// reconciler claims removals, so a reconciler that waited for a start could
+// wait for itself. Starts stay one at a time per scale set: providers have
+// never been asked to start two instances at once, and the start-failure
+// backoff counts consecutive failures.
 func (s *ScaleSetController) reconcileOne() bool {
 	if s.draining.Load() || s.workCtx.Err() != nil {
 		return false
@@ -288,6 +296,9 @@ func (s *ScaleSetController) reconcileOne() bool {
 		s.clearSatisfiedRetry(target)
 		return false
 	}
+	if s.startInFlight.Load() {
+		return false // it signals the reconciler when it ends
+	}
 	if !s.retryAllowed() {
 		return false
 	}
@@ -308,14 +319,25 @@ func (s *ScaleSetController) reconcileOne() bool {
 		lease.Release()
 		return false
 	}
-	if _, err := s.startInstanceWithLease(s.workCtx, lease); err != nil {
-		if s.workCtx.Err() == nil && !s.draining.Load() {
+	// Reserve before returning, so the next pass counts this runner.
+	start, err := s.reserveStart(lease)
+	if err != nil {
+		s.logger.Error("Failed to start runner, will retry", slog.Any("error", err))
+		return false
+	}
+	s.startInFlight.Store(true)
+	s.startWG.Add(1)
+	go func() {
+		defer s.startWG.Done()
+		_, err := s.provision(s.workCtx, start)
+		if err != nil && s.workCtx.Err() == nil && !s.draining.Load() {
 			s.logger.Error("Failed to start runner, will retry",
 				slog.Any("error", err),
 			)
 		}
-		return false
-	}
+		s.startInFlight.Store(false)
+		s.signalReconcile()
+	}()
 	return true
 }
 
@@ -445,15 +467,33 @@ func (s *ScaleSetController) acquireCapacity() (*capacity.Lease, error) {
 	return s.capacity.Acquire(ctx)
 }
 
-func (s *ScaleSetController) startInstanceWithLease(ctx context.Context, lease *capacity.Lease) (string, error) {
-	started := time.Now()
-	name := provider.NewRunnerName()
-	if !s.instances.reserve(name, lease) {
+// pendingStart is a runner whose name and lease are reserved in the instance
+// state and whose provisioning has not begun.
+type pendingStart struct {
+	name    string
+	lease   *capacity.Lease
+	started time.Time
+	attempt startAttempt
+}
+
+// reserveStart names a new runner and records it as provisioning, so it
+// counts toward the scale target and holds its lease before any I/O begins.
+// It takes over the lease and releases it on failure.
+func (s *ScaleSetController) reserveStart(lease *capacity.Lease) (pendingStart, error) {
+	start := pendingStart{name: provider.NewRunnerName(), lease: lease, started: time.Now()}
+	if !s.instances.reserve(start.name, lease) {
 		lease.Release()
-		return "", fmt.Errorf("runner name collision: %s", name)
+		return pendingStart{}, fmt.Errorf("runner name collision: %s", start.name)
 	}
-	attempt := s.recordStartAttempt(started)
-	s.instances.setAttempt(name, attempt)
+	start.attempt = s.recordStartAttempt(start.started)
+	s.instances.setAttempt(start.name, start.attempt)
+	return start, nil
+}
+
+// provision registers the reserved runner with GitHub and starts its
+// instance. It may block for as long as the provider takes.
+func (s *ScaleSetController) provision(ctx context.Context, start pendingStart) (string, error) {
+	name, lease, started, attempt := start.name, start.lease, start.started, start.attempt
 	jitRunnerID := 0
 	requestedJIT := false
 	fail := func(reason string, err error) (string, error) {
@@ -578,7 +618,7 @@ func (s *ScaleSetController) startInstanceWithLease(ctx context.Context, lease *
 }
 
 // preJobReclaimTimeout bounds the synchronous reclaim that
-// startInstanceWithLease performs when free space is low. This is how long a
+// provision performs when free space is low. This is how long a
 // job start may be delayed, so it is chosen against both edges rather than
 // picked for roundness:
 //
@@ -801,8 +841,10 @@ func (s *ScaleSetController) waitWorker(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() {
 		s.workerWG.Wait()
-		// Once the worker has stopped, no new cleanup goroutines can be added.
+		// Once the worker has stopped, no new cleanup or start goroutines can
+		// be added. A start adds observers, so it is waited for before them.
 		s.cleanupWG.Wait()
+		s.startWG.Wait()
 		s.observerWG.Wait()
 		close(done)
 	}()
@@ -859,7 +901,7 @@ func jobRefFrom(m *scaleset.JobMessageBase) jobRef {
 
 // HasRunner reports whether the controller tracks a runner of this name in
 // any phase, including pending registration-only cleanup. Both state stores
-// are read under their locks. startInstanceWithLease reserves a name before
+// are read under their locks. reserveStart reserves a name before
 // it asks GitHub for the JIT registration, so each new registration is local
 // before it exists on GitHub.
 func (s *ScaleSetController) HasRunner(name string) bool {

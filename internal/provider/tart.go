@@ -388,7 +388,7 @@ func (p *TartProvider) bootVM(ctx context.Context, name string) (*runnerVM, erro
 	deleteClone := func() {
 		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		_, _ = p.cmd.Run(cleanCtx, "tart", "delete", name)
+		_ = p.deleteVM(cleanCtx, name)
 	}
 
 	// 1. Clone base image (APFS copy-on-write, near-instant), unless the
@@ -452,9 +452,7 @@ func (p *TartProvider) bootVM(ctx context.Context, name string) (*runnerVM, erro
 	}
 	if err := macErr; err != nil {
 		if p.netBridged != "" {
-			cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			_, _ = p.cmd.Run(cleanCtx, "tart", "delete", name)
-			cancel()
+			deleteClone()
 			releaseSlot()
 			return nil, fmt.Errorf("failed to configure bridged VM MAC: %w", err)
 		}
@@ -586,6 +584,20 @@ func (p *TartProvider) releaseVMWhenExited(vm *runnerVM) {
 	})
 }
 
+// deleteVM deletes a VM this provider cloned and has no more use for. A VM
+// that is already gone is a success. Any other failure is logged here, since
+// the callers carry on: the VM then stays on disk, with whatever it wrote,
+// until orphan cleanup removes it.
+func (p *TartProvider) deleteVM(ctx context.Context, name string) error {
+	_, err := p.cmd.Run(ctx, "tart", "delete", name)
+	if err == nil || tartInstanceAbsent(err) {
+		return nil
+	}
+	p.logger.Warn("Failed to delete VM; it stays on disk until orphan cleanup removes it",
+		slog.String("name", name), slog.Any("error", err))
+	return err
+}
+
 // destroyVM stops and deletes a VM whose start failed. The slot is released
 // only after the VM is known to be stopped; reusing it after failed cleanup
 // could exceed the Apple host-wide two-VM limit.
@@ -594,7 +606,7 @@ func (p *TartProvider) destroyVM(vm *runnerVM) {
 	cleanCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_, stopErr := p.cmd.Run(cleanCtx, "tart", "stop", vm.name)
-	_, deleteErr := p.cmd.Run(cleanCtx, "tart", "delete", vm.name)
+	deleteErr := p.deleteVM(cleanCtx, vm.name)
 	if stopErr == nil || deleteErr == nil || vmExited(vm) {
 		p.releaseVM(vm)
 		return

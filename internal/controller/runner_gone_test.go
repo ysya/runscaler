@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/actions/scaleset"
 
@@ -104,4 +105,68 @@ func TestRunnerGoneFromRunningInstanceStaysWhileGitHubSaysItHoldsAJob(t *testing
 	ms.mu.Unlock()
 	p.reportsFor(instanceID) <- provider.ErrRunnerGone
 	waitFor(t, func() bool { return p.removedCount() == 1 }, "instance was not removed after GitHub let its runner go")
+}
+
+// gatedScaleset holds every question to GitHub about a runner until released.
+type gatedScaleset struct {
+	mockScaleset
+	asked   chan struct{}
+	release chan struct{}
+}
+
+func (g *gatedScaleset) RemoveRunner(ctx context.Context, runnerID int64) error {
+	select {
+	case g.asked <- struct{}{}:
+	default:
+	}
+	select {
+	case <-g.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return g.mockScaleset.RemoveRunner(ctx, runnerID)
+}
+
+// A runner that looks idle is removed only after GitHub has been asked, and
+// GitHub can answer that it holds a job. If the instance stops by itself
+// while that question is open, nothing can be running in it any more: it must
+// be removed whatever GitHub answers, not restored to busy and then never
+// looked at again.
+func TestInstanceThatStopsWhileGitHubIsAskedIsRemovedAnyway(t *testing.T) {
+	b := &watcherProvider{waits: make(map[string]chan struct{})}
+	gs := &gatedScaleset{
+		mockScaleset: mockScaleset{removeErr: map[int]error{1: errJobStillRunning}},
+		asked:        make(chan struct{}, 1),
+		release:      make(chan struct{}),
+	}
+	s := NewScaleSetController(1, 0, 1, b, gs, slog.New(slog.DiscardHandler), testFastRetry())
+	defer s.Shutdown(context.Background())
+	ctx := context.Background()
+	if _, err := s.HandleDesiredRunnerCount(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { idle, _ := s.InstanceCounts(); return idle == 1 }, "runner did not start")
+
+	// Scale down: the removal asks GitHub and waits for the answer.
+	if _, err := s.HandleDesiredRunnerCount(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-gs.asked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("scale-down did not ask GitHub about the runner")
+	}
+
+	b.crashFirst() // the instance stops by itself
+	waitFor(t, func() bool {
+		s.desiredMu.Lock()
+		defer s.desiredMu.Unlock()
+		return s.demandStale // set when an exit is recorded
+	}, "the stop of the instance was not recorded while GitHub was being asked")
+	close(gs.release) // GitHub: the runner holds a job
+
+	waitFor(t, func() bool { return b.removedCount() == 1 }, "stopped instance was kept because GitHub said its runner holds a job")
+	if provisioning, idle, busy, removing := s.InstanceLifecycleCounts(); provisioning+idle+busy+removing != 0 {
+		t.Fatalf("instances left: provisioning %d idle %d busy %d removing %d", provisioning, idle, busy, removing)
+	}
 }

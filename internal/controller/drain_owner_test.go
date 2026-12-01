@@ -24,39 +24,55 @@ func (h onLogMessage) Handle(_ context.Context, r slog.Record) error {
 	return nil
 }
 
-// A start publishes its runner as idle before it returns. A scale-down can
-// claim that runner's removal in between, and a drain can begin right after.
-// The claimed removal asks GitHub whether the runner holds a job. The start
-// must not run a second cleanup beside it: once the first has restored the
-// runner to busy, the second would see nothing left to ask and destroy it.
-func TestStartEndingInDrainLeavesRunnerToTheRemovalThatOwnsIt(t *testing.T) {
-	p := &mockProvider{}
-	ms := &mockScaleset{}
-	var s *ScaleSetController
-	claimedByScaleDown := func() {
-		if !s.instances.markIdleAboveTarget(0) {
-			t.Error("test setup: the started runner was not idle")
-		}
-		if _, _, ok := s.instances.claimRemoval(time.Now()); !ok {
-			t.Error("test setup: the scale-down removal could not be claimed")
-		}
-		s.draining.Store(true)
-	}
-	s = NewScaleSetController(1, 0, 1, p, ms, slog.New(onLogMessage{message: "Runner started", do: claimedByScaleDown}))
-	defer s.Shutdown(context.Background())
+// A start that ends while the controller is draining must leave its runner's
+// removal to the drain. The drain waits for the start, then removes every
+// runner one at a time and asks GitHub about each. A cleanup run by the start
+// itself would be a second one beside whatever else has the runner: once the
+// other has been told by GitHub that the runner holds a job and has restored
+// it to busy, the start's cleanup would see nothing left to ask and destroy
+// the instance.
+func TestStartEndingInDrainLeavesRemovalToTheDrain(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// claimed marks the runner as already taken by a scale-down removal
+		// that began before the drain.
+		claimed bool
+	}{
+		{name: "runner nobody has claimed"},
+		{name: "runner a scale-down already claimed", claimed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &mockProvider{}
+			ms := &mockScaleset{}
+			var s *ScaleSetController
+			drainBegins := func() {
+				if tc.claimed {
+					if !s.instances.markIdleAboveTarget(0) {
+						t.Error("test setup: the started runner was not idle")
+					}
+					if _, _, ok := s.instances.claimRemoval(time.Now()); !ok {
+						t.Error("test setup: the scale-down removal could not be claimed")
+					}
+				}
+				s.draining.Store(true)
+			}
+			s = NewScaleSetController(1, 0, 1, p, ms, slog.New(onLogMessage{message: "Runner started", do: drainBegins}))
+			defer s.Shutdown(context.Background())
 
-	name, err := s.startInstance(context.Background())
-	if err != nil {
-		t.Fatalf("start: %v", err)
-	}
+			name, err := s.startInstance(context.Background())
+			if err != nil {
+				t.Fatalf("start: %v", err)
+			}
 
-	if ids := ms.deregisteredIDs(); len(ids) != 0 {
-		t.Fatalf("the start asked GitHub about a runner whose removal it does not own: %v", ids)
-	}
-	if n := p.removedCount(); n != 0 {
-		t.Fatalf("the start removed a runner whose removal it does not own (%d removals)", n)
-	}
-	if phase, ok := s.instances.phase(name); !ok || phase != instanceRemoving {
-		t.Fatalf("runner phase = %v (tracked %v), want it left removing for its owner", phase, ok)
+			if ids := ms.deregisteredIDs(); len(ids) != 0 {
+				t.Fatalf("the start asked GitHub about its runner itself: %v", ids)
+			}
+			if n := p.removedCount(); n != 0 {
+				t.Fatalf("the start removed its runner itself (%d removals)", n)
+			}
+			if phase, ok := s.instances.phase(name); !ok || phase != instanceRemoving {
+				t.Fatalf("runner phase = %v (tracked %v), want it left removing for the drain", phase, ok)
+			}
+		})
 	}
 }

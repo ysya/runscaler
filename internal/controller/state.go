@@ -40,13 +40,17 @@ type jobRef struct {
 }
 
 type managedInstance struct {
-	id                   string
-	runnerID             int // GitHub runner ID from the JIT config; 0 when unknown
-	phase                instancePhase
-	lease                *capacity.Lease
-	removeReason         string
-	job                  jobRef
-	cleanupInFlight      bool
+	id              string
+	runnerID        int // GitHub runner ID from the JIT config; 0 when unknown
+	phase           instancePhase
+	lease           *capacity.Lease
+	removeReason    string
+	job             jobRef
+	cleanupInFlight bool
+	// destroying is set once the provider has been told to remove the
+	// instance. Before that, a removal of a runner that looks idle is still
+	// waiting for GitHub, and the instance stopping is news.
+	destroying           bool
 	cleanupAttempts      int
 	cleanupRetryAt       time.Time
 	attempt              startAttempt
@@ -193,10 +197,22 @@ func (r *instanceState) markExited(name, id string) (startAttempt, bool, bool, b
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	i, ok := r.instances[name]
-	if !ok || i.id != id || (i.phase == instanceRemoving && i.removeReason != reasonReadiness) {
+	if !ok || i.id != id {
 		return startAttempt{}, false, false, false
 	}
-	unassigned := !i.worked && i.removeReason != reasonReadiness
+	wasRemoving := i.phase == instanceRemoving
+	if wasRemoving {
+		switch {
+		case i.removeReason == reasonReadiness:
+		case isUnassignedRemoval(i) && !i.destroying:
+			// The instance stopped by itself while GitHub was still being
+			// asked about its runner. Nothing can run in it any more, so the
+			// answer no longer matters, and restoreBusy must not revive it.
+		default:
+			return startAttempt{}, false, false, false // stopped by its own removal
+		}
+	}
+	unassigned := !i.worked && !wasRemoving
 	i.phase = instanceRemoving
 	i.removeReason = reasonExited
 	i.diagnosticReason = "runner_exited_unexpectedly"
@@ -452,6 +468,16 @@ func (r *instanceState) claimRemoval(now time.Time) (name, instanceID string, ok
 		}
 	}
 	return "", "", false
+}
+
+// beginDestroy records that the provider is about to be told to remove the
+// instance, so its stopping is the removal's own doing from here on.
+func (r *instanceState) beginDestroy(name, instanceID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if instance, ok := r.instances[name]; ok && instance.id == instanceID && instance.phase == instanceRemoving {
+		instance.destroying = true
+	}
 }
 
 // Retries of a runner whose removal failed: 5s doubling to 80s, four

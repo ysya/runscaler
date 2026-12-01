@@ -369,6 +369,7 @@ func (s *ScaleSetController) removeClaimedInstance(ctx context.Context, name, in
 		return
 	}
 	if err == nil {
+		s.instances.beginDestroy(name, instanceID)
 		err = s.provider.RemoveInstance(removeCtx, instanceID)
 	}
 	cancel()
@@ -587,30 +588,16 @@ func (s *ScaleSetController) provision(ctx context.Context, start pendingStart) 
 	}
 	if s.draining.Load() {
 		cancelReady()
+		// The drain removes this runner. Drain and Shutdown wait for this
+		// start before they look at the runners, then remove each one in one
+		// place: Drain asks GitHub first and keeps a runner that holds a job.
+		// A cleanup run from here would be a second one beside any removal
+		// that claimed the runner after it was published as idle above. Once
+		// that removal had restored the runner to busy, this one would see
+		// nothing left to ask GitHub and destroy the instance.
 		if !removeNow {
-			if _, _, mine := s.instances.markDone(name, reasonDrain, ""); !mine {
-				// The runner was published as idle above, and a removal claimed
-				// it before the drain began. That removal asks GitHub about the
-				// runner, and the drain retries it. A second cleanup here could
-				// find the runner already restored to busy, see nothing left to
-				// ask, and destroy it.
-				return name, nil
-			}
+			_, _, _ = s.instances.markDone(name, reasonDrain, "")
 		}
-		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		keep, err := s.deregister(cleanCtx, name, instanceID)
-		if keep {
-			cancel()
-			return name, nil // Drain waits for its job like any busy runner
-		}
-		if err == nil {
-			err = s.provider.RemoveInstance(cleanCtx, instanceID)
-		}
-		cancel()
-		if err != nil {
-			return "", fmt.Errorf("remove runner started during shutdown: %w", err)
-		}
-		s.finishRemoval(name, instanceID)
 		return name, nil
 	}
 	if watcher, ok := s.provider.(provider.InstanceWatcher); ok {
@@ -674,23 +661,21 @@ func (s *ScaleSetController) reclaimBeforeStartWith(ctx context.Context, timeout
 func (s *ScaleSetController) watchInstance(ctx context.Context, watcher provider.InstanceWatcher, name, instanceID string) {
 	for {
 		err := watcher.WaitInstance(ctx, instanceID)
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || !s.instances.tracked(name, instanceID) {
 			return
 		}
 		if errors.Is(err, provider.ErrRunnerGone) {
 			// The instance still runs, so it stays watched: GitHub may say
 			// its runner holds a job, and it is asked again on the next report.
-			if !s.instances.tracked(name, instanceID) {
-				return
-			}
 			s.handleRunnerGone(name, instanceID)
 			continue
 		}
+		if err == nil {
+			// handleExit ignores a stop that the instance's own removal caused.
+			break
+		}
 		if !s.instances.contains(name, instanceID) {
 			return
-		}
-		if err == nil {
-			break
 		}
 		s.logger.Warn("Runner monitor failed; retrying", slog.String("name", name), slog.Any("error", err))
 		select {

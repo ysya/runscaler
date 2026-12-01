@@ -462,7 +462,7 @@ Softnet 預設仍允許 VM 存取主機閘道。若要封鎖，設定 `net-softn
 
 `[tart] clone-min-free-gb` 指定 Tart 主目錄所在檔案系統必須保留的可用 GiB；預設 0 表示停用。每次啟動 runner 都會先檢查，再要求 GitHub 產生 JIT，實際 clone 前也會再次檢查。
 
-一般啟動會先清理孤兒 VM，再檢查 guest OS；dry run 不執行此清理。清理後仍不足以建立檢查 clone 時會拒絕啟動。執行中的供應失敗沿用既有退避重試。
+檢查 guest OS 時會直接讀取 Tart 為該映像檔保存的設定檔，只有讀不到答案時（例如映像檔尚未拉下來）才會 clone 映像檔。一般啟動會先清理孤兒 VM，再檢查 guest OS；dry run 不執行此清理。需要 clone 而清理後空間仍不足時會拒絕啟動。執行中的供應失敗沿用既有退避重試。
 
 磁碟下限不阻擋 cache 回收。若用來更新映像檔使用時間的暫存 clone 被拒絕，會記錄保護失敗並繼續清理 cache，因此之後可能需要重新拉取 runner 映像檔。Cache prune 不刪除本機 base VM 或執行中的 runner VM。
 

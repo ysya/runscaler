@@ -258,3 +258,28 @@ func TestTartIntegration_WaitInstanceReportsRunnerThatDied(t *testing.T) {
 		t.Fatalf("RemoveInstance() error: %v", err)
 	}
 }
+
+// Guest detection reads the config.json Tart stores for an image, at a path
+// worked out from Tart's source. That layout is not a documented interface,
+// so this checks it against what a real Tart has stored: every local VM and
+// every pulled image it lists must be answered without a clone.
+func TestTartIntegration_GuestOfEveryStoredImageIsReadWithoutCloning(t *testing.T) {
+	p := tartIntegrationProvider(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	vms, err := ListTartVMs(ctx, p.cmd)
+	if err != nil {
+		t.Fatalf("tart list: %v", err)
+	}
+	if len(vms) == 0 {
+		t.Fatal("tart lists no image, so nothing was checked")
+	}
+	for _, vm := range vms {
+		guest, ok := tartGuestFromStore(p.home, vm.Name)
+		if !ok {
+			t.Errorf("%s: stored config not found or not readable, detection would clone", vm.Name)
+			continue
+		}
+		t.Logf("%s: %s", vm.Name, guest)
+	}
+}

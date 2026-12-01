@@ -529,8 +529,10 @@ func (p *TartProvider) bootVM(ctx context.Context, name string) (*warmVM, error)
 			slog.String("name", name), slog.Any("error", err))
 	}
 
-	// 4. Start VM in background (tart run blocks until VM shuts down)
-	vmCtx, vmCancel := context.WithCancel(ctx)
+	// 4. Start VM in background (tart run blocks until VM shuts down). ctx
+	// bounds only this start: a drain cancels it while the VM may be running
+	// a job, so the VM runs until destroyVM, RemoveInstance or Shutdown ends it.
+	vmCtx, vmCancel := context.WithCancel(context.WithoutCancel(ctx))
 	vmDone := make(chan struct{})
 	go func() {
 		defer vmCancel()
@@ -796,22 +798,32 @@ func (p *TartProvider) WaitInstance(ctx context.Context, instanceID string) erro
 	}
 }
 
-// Shutdown stops the warm pool and cleans up any idle VMs.
+// Shutdown stops the warm pool, cleans up any idle VMs, and ends every VM
+// still tracked. A VM outlives the context that started it, so nothing else
+// stops one whose removal failed.
 func (p *TartProvider) Shutdown(ctx context.Context) {
 	if p.poolStop != nil {
 		p.poolStop()
-		// Drain remaining warm VMs from the pool
-		for {
+		// A worker that has just booted a VM may still hand it over rather
+		// than destroy it, so empty the pool only once the workers are gone.
+		p.poolWg.Wait()
+		for emptied := false; !emptied; {
 			select {
 			case vm := <-p.pool:
 				p.logger.Debug("Cleaning up warm VM", slog.String("name", vm.name))
 				p.destroyVM(vm)
 			default:
-				p.poolWg.Wait()
-				return
+				emptied = true
 			}
 		}
 	}
+	p.activeVMs.Range(func(name string, vm *warmVM) bool {
+		if !vmExited(vm) {
+			p.logger.Warn("Stopping VM left running after failed removal", slog.String("name", name))
+		}
+		vm.cancel()
+		return true
+	})
 }
 
 // waitForExec polls `tart exec <name> true` until the Guest Agent is ready.

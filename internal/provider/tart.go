@@ -584,17 +584,18 @@ func (p *TartProvider) releaseVMWhenExited(vm *runnerVM) {
 	})
 }
 
-// deleteVM deletes a VM this provider cloned and has no more use for. A VM
-// that is already gone is a success. Any other failure is logged here, since
-// the callers carry on: the VM then stays on disk, with whatever it wrote,
-// until orphan cleanup removes it.
+// deleteVM deletes a VM this provider cloned and has no more use for, and
+// returns what `tart delete` returned. A failure is logged here, since the
+// callers carry on: the VM then stays on disk, with whatever it wrote, until
+// orphan cleanup removes it. A VM that is already gone is not worth a log
+// line, but it is still returned as the error it was, because a caller that
+// reads success as proof the VM has stopped must not get it from a guess.
 func (p *TartProvider) deleteVM(ctx context.Context, name string) error {
 	_, err := p.cmd.Run(ctx, "tart", "delete", name)
-	if err == nil || tartInstanceAbsent(err) {
-		return nil
+	if err != nil && !tartInstanceAbsent(err) {
+		p.logger.Warn("Failed to delete VM; it stays on disk until orphan cleanup removes it",
+			slog.String("name", name), slog.Any("error", err))
 	}
-	p.logger.Warn("Failed to delete VM; it stays on disk until orphan cleanup removes it",
-		slog.String("name", name), slog.Any("error", err))
 	return err
 }
 
@@ -675,6 +676,12 @@ func (p *TartProvider) RemoveInstance(ctx context.Context, instanceID string) er
 // hiding permission, corruption, or cancellation failures.
 func tartInstanceAbsent(err error) bool {
 	if err == nil {
+		return false
+	}
+	// A `tart` that could not be run reports "executable file not found",
+	// which says nothing about any VM.
+	var notRun *exec.Error
+	if errors.As(err, &notRun) {
 		return false
 	}
 	message := strings.ToLower(err.Error())

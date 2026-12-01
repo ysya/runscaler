@@ -67,3 +67,59 @@ again instead of lost. The controller's handlers:
 - `HandleDesiredRunnerCount` — Scales up runners to match job demand
 - `HandleJobStarted` — Marks runners as busy
 - `HandleJobCompleted` — Removes finished runners
+
+## Testing
+
+```bash
+go test -race ./...
+```
+
+Most tests need nothing but Go. A few talk to a real backend and skip unless
+an environment variable names it, such as `RUNSCALER_TEST_DOCKER_SOCKET` for
+the Docker workspace test.
+
+### Tart tests
+
+The Tart provider is tested at three levels:
+
+- **In-process.** Commands are answered by a mock inside the test. These
+  cover the provider's logic and run everywhere.
+- **Real processes.** `internal/provider/tart_process_test.go` puts a
+  stand-in `tart` shell script on `PATH`, so the provider starts, kills and
+  waits for real processes. These run in CI on Linux and macOS, and they
+  catch mistakes in how long a `tart run` process lives.
+- **Real VMs.** The `TestTartIntegration_` tests in `internal/provider` and
+  `internal/controller` boot VMs with the real `tart`. They skip unless
+  `RUNSCALER_TEST_TART_IMAGE` is set.
+
+No CI runs the third level. Tart needs Apple silicon, and GitHub-hosted
+Apple silicon runners cannot run a VM inside themselves. Run it by hand before
+a release that changes how runscaler calls `tart`, and after a Tart upgrade.
+
+It needs an Apple silicon Mac with Tart, both of the host's macOS VM slots
+free, and no runscaler using the same Tart home. Prepare a base image once:
+
+```bash
+scripts/prepare-tart-test-image.sh ghcr.io/cirruslabs/macos-sequoia-base:latest
+```
+
+The script clones the image to a local VM named `runscaler-test-base`,
+installs a stand-in for the Actions runner in it, shuts it down and prints
+the variables to export. The stand-in prints the runner's ready line and
+keeps a `Runner.Listener` process alive, so the tests register nothing with
+GitHub. Then:
+
+```bash
+export RUNSCALER_TEST_TART_IMAGE=runscaler-test-base
+go test ./internal/provider ./internal/controller -run TestTartIntegration_ -count=1 -v -timeout 20m
+```
+
+| Variable | Meaning |
+| --- | --- |
+| `RUNSCALER_TEST_TART_IMAGE` | The prepared local VM. Unset skips the tests. |
+| `RUNSCALER_TEST_TART_HOME` | The Tart home that holds it. Default: `~/.tart`. The tests do not read `TART_HOME`. |
+| `RUNSCALER_TEST_TART_RUNNER_DIR` | Where the stand-in runner is inside the guest. Default: the path the script uses in an image whose account is `admin`. |
+
+The tests name their VMs like runner VMs and delete them when they end. If a
+run is killed, `tart list` shows what is left, and the next start of runscaler
+on that Tart home removes it.

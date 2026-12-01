@@ -588,7 +588,14 @@ func (s *ScaleSetController) provision(ctx context.Context, start pendingStart) 
 	if s.draining.Load() {
 		cancelReady()
 		if !removeNow {
-			_, _, _ = s.instances.markDone(name, reasonDrain, "")
+			if _, _, mine := s.instances.markDone(name, reasonDrain, ""); !mine {
+				// The runner was published as idle above, and a removal claimed
+				// it before the drain began. That removal asks GitHub about the
+				// runner, and the drain retries it. A second cleanup here could
+				// find the runner already restored to busy, see nothing left to
+				// ask, and destroy it.
+				return name, nil
+			}
 		}
 		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		keep, err := s.deregister(cleanCtx, name, instanceID)

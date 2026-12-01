@@ -376,3 +376,57 @@ func TestTartProvider_StartPastItsDeadlineStillDestroysVM(t *testing.T) {
 		t.Fatalf("VM deleted %d times, want 1", n)
 	}
 }
+
+// Tart can create the clone and still fail, when the command is killed by a
+// cancelled context or a later step of it goes wrong. Nothing tracks that VM
+// yet, so the start that asked for it has to delete it.
+func TestTartProvider_FailedCloneDeletesWhatItLeft(t *testing.T) {
+	cmd := &deadlineRunner{mockCommandRunner: &mockCommandRunner{results: map[string]cmdResult{
+		"tart clone": {err: errors.New("signal: killed")},
+	}}}
+	p := newTestTartProvider(cmd.mockCommandRunner)
+	p.cmd = cmd
+
+	if _, err := p.StartInstance(context.Background(), "runner-abc", "mock-jit-config"); err == nil {
+		t.Fatal("StartInstance() succeeded although `tart clone` failed")
+	}
+	if n := cmd.callCount("tart delete runner-abc"); n != 1 {
+		t.Fatalf("clone deleted %d times, want 1", n)
+	}
+	if n := cmd.unboundedDeletes.Load(); n != 0 {
+		t.Fatalf("%d `tart delete` ran without a deadline", n)
+	}
+	if !hostSlotsAllFree(p) {
+		t.Fatal("host slot still held after the failed clone")
+	}
+}
+
+// A clone that Tart refused because the name is taken created nothing, and
+// the VM of that name belongs to someone else.
+func TestTartProvider_FailedCloneKeepsVMThatAlreadyExisted(t *testing.T) {
+	cmd := &mockCommandRunner{results: map[string]cmdResult{
+		"tart clone": {err: errors.New(`exit status 64: Error: VM "runner-abc" already exists, use --overwrite to replace it`)},
+	}}
+	p := newTestTartProvider(cmd)
+
+	if _, err := p.StartInstance(context.Background(), "runner-abc", "mock-jit-config"); err == nil {
+		t.Fatal("StartInstance() succeeded although `tart clone` failed")
+	}
+	if n := cmd.callCount("tart delete"); n != 0 {
+		t.Fatalf("deleted a VM that already existed (%d `tart delete`)", n)
+	}
+}
+
+// A clone refused for lack of disk space never reached Tart.
+func TestTartProvider_CloneRefusedByFloorDeletesNothing(t *testing.T) {
+	cmd := &mockCommandRunner{}
+	p := newTestTartProvider(cmd)
+	p.cloneFloor = CloneFloor{MinFreeBytes: 1 << 30, FreeBytes: func(string) (uint64, error) { return 0, nil }}
+
+	if _, err := p.StartInstance(context.Background(), "runner-abc", "mock-jit-config"); !errors.Is(err, ErrBelowCloneFloor) {
+		t.Fatalf("StartInstance() error = %v, want the clone floor", err)
+	}
+	if n := len(cmd.getCalls()); n != 0 {
+		t.Fatalf("%d commands ran for a clone that was refused", n)
+	}
+}

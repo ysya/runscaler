@@ -479,6 +479,13 @@ func (p *TartProvider) bootVM(ctx context.Context, name string) (*warmVM, error)
 	// 1. Clone base image (APFS copy-on-write, near-instant), unless the
 	// disk is below the clone floor.
 	if err := CloneTartVM(ctx, p.cmd, p.home, p.cloneFloor, p.baseImage, name); err != nil {
+		// Tart can create the clone and still fail, for example when a
+		// cancelled context kills the command, and nothing tracks that VM yet.
+		// A clone the floor refused never reached Tart, and one Tart refused
+		// because the name is taken left a VM that is not this start's.
+		if !errors.Is(err, ErrBelowCloneFloor) && !tartCloneNameTaken(err) {
+			deleteClone()
+		}
 		releaseSlot()
 		return nil, fmt.Errorf("failed to clone VM: %w", err)
 	}
@@ -804,6 +811,12 @@ func tartInstanceAbsent(err error) bool {
 		strings.Contains(message, "doesn't exist") ||
 		strings.Contains(message, "no such virtual machine") ||
 		strings.Contains(message, "could not find")
+}
+
+// tartCloneNameTaken recognizes Tart refusing a clone because a VM of that
+// name exists ("already exists, use --overwrite to replace it").
+func tartCloneNameTaken(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "already exists")
 }
 
 func (p *TartProvider) WaitInstance(ctx context.Context, instanceID string) error {

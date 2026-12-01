@@ -4,6 +4,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -281,5 +282,23 @@ func TestTartIntegration_GuestOfEveryStoredImageIsReadWithoutCloning(t *testing.
 			continue
 		}
 		t.Logf("%s: %s", vm.Name, guest)
+		// What the store says must be what Tart itself says. `tart get`
+		// answers for local VMs only.
+		if strings.Contains(vm.Name, "/") {
+			continue
+		}
+		out, err := p.cmd.Run(ctx, "tart", "get", vm.Name, "--format", "json")
+		if err != nil {
+			t.Errorf("tart get %s: %v", vm.Name, err)
+			continue
+		}
+		var info struct{ OS string }
+		if err := json.Unmarshal(out, &info); err != nil {
+			t.Errorf("tart get %s: %v", vm.Name, err)
+			continue
+		}
+		if want := map[string]TartGuest{"darwin": TartGuestMacOS, "linux": TartGuestLinux}; want[info.OS] != guest || info.OS == "" {
+			t.Errorf("%s: store says %s, tart get says %q", vm.Name, guest, info.OS)
+		}
 	}
 }

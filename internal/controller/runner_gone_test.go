@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +20,17 @@ type runnerGoneProvider struct {
 	mockProvider
 	watchMu sync.Mutex
 	reports map[string]chan error // instance ID -> what its next WaitInstance returns
+	// askedFirst, when set, is called as an instance is removed and reports
+	// whether GitHub had been asked by then.
+	askedFirst     func() bool
+	removedUnasked atomic.Int32
+}
+
+func (p *runnerGoneProvider) RemoveInstance(ctx context.Context, instanceID string) error {
+	if p.askedFirst != nil && !p.askedFirst() {
+		p.removedUnasked.Add(1)
+	}
+	return p.mockProvider.RemoveInstance(ctx, instanceID)
 }
 
 func (p *runnerGoneProvider) reportsFor(instanceID string) chan error {
@@ -59,8 +71,8 @@ func startWatchedRunner(t *testing.T, s *ScaleSetController, p *runnerGoneProvid
 // runner looks idle, so it is removed the way an idle runner is: GitHub is
 // asked first.
 func TestRunnerGoneFromRunningInstanceIsRemovedAfterAskingGitHub(t *testing.T) {
-	p := &runnerGoneProvider{}
 	ms := &mockScaleset{}
+	p := &runnerGoneProvider{askedFirst: func() bool { return slices.Contains(ms.deregisteredIDs(), 1) }}
 	s := NewScaleSetController(1, 0, 1, p, ms, slog.New(slog.DiscardHandler), testFastRetry())
 	defer s.Shutdown(context.Background())
 	_, instanceID := startWatchedRunner(t, s, p)
@@ -68,8 +80,8 @@ func TestRunnerGoneFromRunningInstanceIsRemovedAfterAskingGitHub(t *testing.T) {
 	p.reportsFor(instanceID) <- provider.ErrRunnerGone
 
 	waitFor(t, func() bool { return p.removedCount() == 1 }, "instance of the dead runner was not removed")
-	if ids := ms.deregisteredIDs(); !slices.Contains(ids, 1) {
-		t.Fatalf("instance was removed without asking GitHub about its runner (asked about %v)", ids)
+	if p.removedUnasked.Load() != 0 {
+		t.Fatal("instance was removed before GitHub had been asked about its runner")
 	}
 }
 

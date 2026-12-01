@@ -78,8 +78,12 @@ func TestDetectTartGuest_ClonesWhenStoredConfigCannotAnswer(t *testing.T) {
 		{name: "image not stored", image: "ghcr.io/org/linux:1"},
 		{name: "stored config is not JSON", image: "linux-base", stored: "not json", at: "vms/linux-base"},
 		{name: "stored config names an unknown OS", image: "linux-base", stored: `{"os":"plan9"}`, at: "vms/linux-base"},
-		{name: "name that could leave the Tart home", image: "ghcr.io/../../etc:1"},
-		{name: "name with an empty part", image: "ghcr.io//linux:1"},
+		// The two names below would resolve to the stored config given for
+		// them if their odd parts were joined into a path as they are. That
+		// file says macOS, so only a refusal to place the name reaches the
+		// clone, which says linux.
+		{name: "name with a part that climbs out of its directory", image: "ghcr.io/../other/linux:1", stored: `{"os":"darwin"}`, at: "cache/OCIs/other/linux/1"},
+		{name: "name with an empty part", image: "ghcr.io//linux:1", stored: `{"os":"darwin"}`, at: "cache/OCIs/ghcr.io/linux/1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()

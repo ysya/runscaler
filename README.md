@@ -80,7 +80,6 @@ See [Host-local Actions cache](docs/local-actions-cache.md) for both modes.
 - **Per-job Docker-in-Docker** — optional private disposable daemons, with host socket sharing retained as the default
 - **macOS and Linux VMs via Tart** — native Apple Virtualization.framework with APFS Copy-on-Write cloning
 - **Tart networking** — shared NAT by default, with optional host-interface bridging
-- **VM warm pool** — pre-boot Tart VMs for instant job pickup (~2s vs ~30s cold boot)
 - **Native Actions cache (Docker opt-in)** — built-in cache-v2 receiver with host-local retention and status visibility
 - **Shared work volume** — optional named Docker volume for explicit cross-job file handoff
 - **Multi-org support** — manage multiple scale sets from a single process, mixing Docker and Tart providers

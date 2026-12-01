@@ -5,7 +5,6 @@ import (
 	"math/rand/v2"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 )
@@ -26,7 +25,9 @@ const (
 var (
 	// runnerNamePattern matches NewRunnerName: eight hex digits of a UUID.
 	runnerNamePattern = regexp.MustCompile(`^runner-[0-9a-f]{8}$`)
-	// poolVMNamePattern matches poolVMName: slot and creation time.
+	// poolVMNamePattern matches the warm-pool VMs of releases that had a
+	// pool (slot and creation time), so a start after an upgrade still
+	// removes the ones the old process left behind.
 	poolVMNamePattern = regexp.MustCompile(`^pool-[0-9]+-[0-9]+$`)
 	// keepVMNamePattern matches KeepVMName: the throwaway clone that marks a
 	// runner image as recently used before a cache prune.
@@ -36,11 +37,6 @@ var (
 // NewRunnerName names one ephemeral runner container or VM.
 func NewRunnerName() string {
 	return "runner-" + uuid.NewString()[:8]
-}
-
-// poolVMName names a warm-pool VM by its slot and creation time.
-func poolVMName(slot int, created time.Time) string {
-	return fmt.Sprintf("pool-%d-%d", slot, created.UnixMilli())
 }
 
 // KeepVMName names the throwaway clone a cache prune makes to mark a runner
@@ -65,8 +61,8 @@ func OwnsContainer(labels map[string]string, names []string) bool {
 }
 
 // OwnsTartVM reports whether a listed Tart VM is runner's: a local VM named
-// as an ephemeral runner, a warm-pool VM or a cache-prune marker clone. OCI
-// cache entries are never owned, whatever they are called.
+// as an ephemeral runner, an older release's warm-pool VM or a cache-prune
+// marker clone. OCI cache entries are never owned, whatever they are called.
 func OwnsTartVM(vm TartVM) bool {
 	if vm.Source != "local" {
 		return false

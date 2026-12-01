@@ -63,7 +63,7 @@ max-runners = 10
 # registration-sweep-mode = "off"
 # registration-sweep-interval = "10m"
 
-# Startup retries (also used independently by each Tart warm-pool slot).
+# Startup retries.
 # [retry]
 # initial = "5s"
 # max = "1m"
@@ -124,7 +124,6 @@ dind = true
 # runner-dir = "/Users/admin/actions-runner" # macOS default; Linux: /home/admin/actions-runner
 # cpu = 0        # 0 = use image default
 # memory = 0     # MB, 0 = use image default
-# pool-size = 0  # pre-warmed VMs, 0 = disabled
 # home = "/Users/admin/.tart"             # TART_HOME for tart CLI ("" = ~/.tart)
 # cache-cleanup = true                    # periodic `tart prune` of the OCI/IPSW cache (default on)
 # cache-max-age = "168h"                  # prune cache entries not accessed within this window

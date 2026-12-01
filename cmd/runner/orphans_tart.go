@@ -15,8 +15,8 @@ import (
 
 // findOrphanTartVMs lists the local VMs runner created, by the ownership
 // rules in provider.OwnsTartVM: OCI entries and local base images are never
-// claimed, only the exact ephemeral-runner, warm-pool and prune-marker
-// naming schemes.
+// claimed, only the exact ephemeral-runner and prune-marker naming schemes
+// and the warm-pool scheme of older releases.
 //
 // SAFETY: every VM this returns is assumed to belong to a previous run of
 // this process. That holds only because internal/lock guarantees a single

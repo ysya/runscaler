@@ -14,9 +14,6 @@ max-runners = 2
 min-runners = 1
 runner-image = "ghcr.io/actions/actions-runner:latest"
 
-[scaleset.tart]
-pool-size = 1
-
 [[scaleset]]
 url = "https://github.com/example-org"
 name = "second-tart"
@@ -26,6 +23,3 @@ provider = "tart"
 max-runners = 2
 min-runners = 1
 runner-image = "ghcr.io/actions/actions-runner:latest"
-
-[scaleset.tart]
-pool-size = 1

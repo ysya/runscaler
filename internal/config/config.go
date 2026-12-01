@@ -209,7 +209,6 @@ type TartConfig struct {
 	RunnerDir string `mapstructure:"runner-dir"` // Runner binary path in VM
 	CPU       int    `mapstructure:"cpu"`        // Number of CPU cores (0 = use image default)
 	Memory    int    `mapstructure:"memory"`     // Memory in MB (0 = use image default)
-	PoolSize  int    `mapstructure:"pool-size"`  // Pre-warmed VM count (0 = disabled)
 
 	// MTU is applied to the guest's network interface before the runner
 	// starts. A host whose route to GitHub runs through a tunnel (Cloudflare
@@ -476,9 +475,6 @@ func (ss *ScaleSetConfig) ValidationErrors() []error {
 			}
 		}
 	case "tart":
-		if ss.Tart.PoolSize < 0 || ss.Tart.PoolSize > ss.MaxRunners {
-			add(fmt.Errorf("tart pool-size must be between 0 and max-runners"))
-		}
 		// Below 1280 the guest loses IPv6; above 1500 the NAT cannot carry it.
 		if ss.Tart.MTU != 0 && ss.Tart.MTU != -1 && (ss.Tart.MTU < 1280 || ss.Tart.MTU > 1500) {
 			add(fmt.Errorf("tart mtu must be 0 (auto), -1 (off), or between 1280 and 1500"))

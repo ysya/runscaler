@@ -245,10 +245,9 @@ Failed starts retry with jitter: 2.5–5 seconds initially, doubling up to
 a five-minute cooldown. Configure `[retry]` with `initial`, `max`,
 `cooldown-after`, and `cooldown`, globally or per scale set. Fresh demand cannot
 bypass the deadline, and minimum runners still apply with an empty queue.
-Verified recovery resets the relevant failure generation. Tart warm-pool slots
-use independent retry histories; job execution exits and cleanup retries do not
-increase startup failures. `runner status` and health JSON expose readiness,
-retry state/deadline, and safe failure metadata.
+Verified recovery resets the relevant failure generation. Job execution exits
+and cleanup retries do not increase startup failures. `runner status` and
+health JSON expose readiness, retry state/deadline, and safe failure metadata.
 
 Failure diagnostics are enabled by default under `diagnostics/` beside the log
 file actually opened, including its fallback. With file logging disabled, the

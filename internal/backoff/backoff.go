@@ -1,6 +1,6 @@
 // Package backoff holds the retry-delay arithmetic and the cancellable wait
-// that runner's retry loops share: startup and warm-pool retries, listener
-// reconnects, runner-removal retries and guest-agent polling.
+// that runner's retry loops share: startup retries, listener reconnects,
+// runner-removal retries and guest-agent polling.
 package backoff
 
 import (

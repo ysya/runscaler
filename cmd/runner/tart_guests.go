@@ -40,8 +40,8 @@ func detectTartGuests(ctx context.Context, runtimes []*scaleSetRuntime, detect t
 func applyTartGuestLimits(runtimes []*scaleSetRuntime, logger *slog.Logger) []error {
 	var problems []error
 	limit := config.MaxMacOSVMsPerHost
-	totalMin, totalPool := 0, 0
-	invalidMin, invalidPool := false, false
+	totalMin := 0
+	invalidMin := false
 	for _, rt := range runtimes {
 		if rt.tart == nil || !rt.tart.guestKnown || rt.tart.guest != provider.TartGuestMacOS {
 			continue
@@ -56,18 +56,10 @@ func applyTartGuestLimits(runtimes []*scaleSetRuntime, logger *slog.Logger) []er
 			invalidMin = true
 			problems = append(problems, fmt.Errorf("scaleset[%d] %q: min-runners is %d, but its image is a macOS guest and Apple allows %d macOS VMs per host", rt.index, ss.ScaleSetName, ss.MinRunners.Fixed, limit))
 		}
-		if ss.Tart.PoolSize > limit {
-			invalidPool = true
-			problems = append(problems, fmt.Errorf("scaleset[%d] %q: tart pool-size is %d, but its image is a macOS guest and Apple allows %d macOS VMs per host", rt.index, ss.ScaleSetName, ss.Tart.PoolSize, limit))
-		}
 		totalMin += ss.MinRunners.Fixed
-		totalPool += ss.Tart.PoolSize
 	}
 	if totalMin > limit && !invalidMin {
 		problems = append(problems, fmt.Errorf("combined min-runners of macOS guest scale sets is %d, exceeding Apple's limit of %d macOS VMs per host", totalMin, limit))
-	}
-	if totalPool > limit && !invalidPool {
-		problems = append(problems, fmt.Errorf("combined tart pool-size of macOS guest scale sets is %d, exceeding Apple's limit of %d macOS VMs per host", totalPool, limit))
 	}
 	return problems
 }
@@ -89,7 +81,7 @@ func registerCapacity(broker *capacity.Broker, runtimes []*scaleSetRuntime) {
 	}
 }
 
-// reportTartGuests inspects local images without constructing a provider or pool.
+// reportTartGuests inspects local images without constructing a provider.
 func reportTartGuests(ctx context.Context, out io.Writer, runtimes []*scaleSetRuntime,
 	present func(context.Context, string, string) (bool, error), detect tartGuestDetector, logger *slog.Logger) error {
 	var local []*scaleSetRuntime

@@ -192,7 +192,6 @@ function validateSet(scale, global, lang, index) {
       reject(rules && copy(tart['net-softnet']) !== 'true', 'tart', key, index, lang, 'Softnet rules require Softnet networking.', 'Softnet 規則需要啟用 Softnet 網路。', 'Softnet のルールには Softnet ネットワークの有効化が必要です。');
       reject(rules && (/^-/u.test(rules) || /[\r\n=]/u.test(rules)), 'tart', key, index, lang, 'Invalid Softnet rule list.', 'Softnet 規則清單無效。', 'Softnet のルール一覧が無効です。');
     }
-    reject(copy(tart['pool-size']) && Number(tart['pool-size']) > max, 'tart', 'pool-size', index, lang, 'Tart warm pool cannot exceed maximum runners.', 'Tart 預熱 VM 數量不可超過最多 runner 數量。', 'Tart のウォームプール数はランナー数の上限以下にしてください。');
     reject(copy(tart.mtu) && ![0, -1].includes(Number(tart.mtu)) && (Number(tart.mtu) < 1280 || Number(tart.mtu) > 1500), 'tart', 'mtu', index, lang, 'Tart MTU must be 0, -1, or 1280–1500.', 'Tart MTU 須為 0、-1 或 1280–1500。', 'Tart の MTU は 0、-1、または 1280～1500 を指定してください。');
     reject(list(tart.dns).some(ip => !validIP(ip)), 'tart', 'dns', index, lang, 'Tart DNS entries must be IP addresses.', 'Tart DNS 項目須為 IP 位址。', 'Tart の DNS には IP アドレスを指定してください。');
     reject(copy(tart['net-bridged']) && (/^-/u.test(copy(tart['net-bridged'])) || /[\s=]/u.test(copy(tart['net-bridged']))), 'tart', 'net-bridged', index, lang, 'Enter a valid host interface name.', '請輸入有效的主機網路介面名稱。', '有効なホストのインターフェース名を入力してください。');

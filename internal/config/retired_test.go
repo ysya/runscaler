@@ -25,6 +25,9 @@ func TestRetiredConfigKeysFailWithoutUsingTheirValues(t *testing.T) {
 		{"per-set cache table", "[[scaleset]]\n[[scaleset.docker.cache]]\nname='private-retired-value'", "scaleset[0]", "docker.cache"},
 		{"per-set empty override", "[[scaleset]]\n[scaleset.docker]\ncache-volumes=[]", "scaleset[0]", "docker.cache-volumes"},
 		{"both spellings", "provider='docker'\nbackend='private-retired-value'\n", "backend", "provider"},
+		{"flat warm pool", "[tart]\npool-size=2\n", "tart.pool-size", "min-runners"},
+		{"multi warm pool", "[[scaleset]]\n[scaleset.tart]\npool-size=2\n", "tart.pool-size", "min-runners"},
+		{"warm pool turned off", "[tart]\npool-size=0\n", "tart.pool-size", "min-runners"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := viper.New()

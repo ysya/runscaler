@@ -67,7 +67,7 @@ func tartIntegrationProvider(t *testing.T) *TartProvider {
 
 // startTartIntegrationVM starts a runner VM and deletes it when the test
 // ends, whatever the test did to it.
-func startTartIntegrationVM(t *testing.T, p *TartProvider, ctx context.Context) (string, *warmVM) {
+func startTartIntegrationVM(t *testing.T, p *TartProvider, ctx context.Context) (string, *runnerVM) {
 	t.Helper()
 	name := NewRunnerName()
 	t.Cleanup(func() { forceDeleteTartVM(p, name) })
@@ -219,37 +219,6 @@ func TestTartIntegration_StartCancelledOnceRunnerIsStartedKeepsVM(t *testing.T) 
 	if err := p.RemoveInstance(removeCtx, instanceID); err != nil {
 		t.Fatalf("RemoveInstance() error: %v", err)
 	}
-}
-
-// A warm VM belongs to no instance, so only Shutdown can end it and delete
-// its clone.
-func TestTartIntegration_ShutdownEndsAndDeletesWarmVM(t *testing.T) {
-	p := tartIntegrationProvider(t)
-	p.poolSize = 1
-	p.StartPool(context.Background())
-	deadline := time.Now().Add(3 * time.Minute)
-	for len(p.pool) == 0 {
-		if time.Now().After(deadline) {
-			p.Shutdown(context.Background())
-			t.Fatal("warm VM never became ready")
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	var warm string
-	p.vms.Range(func(name string, _ *warmVM) bool { warm = name; return true })
-	t.Cleanup(func() { forceDeleteTartVM(p, warm) })
-	requireTartVMRunning(t, p, warm, "once the pool is warm")
-
-	began := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	p.Shutdown(ctx)
-	t.Logf("Shutdown took %s", time.Since(began).Round(time.Millisecond))
-
-	if state, processes := tartVMState(t, p, warm), tartRunProcesses(warm); state != "absent" || processes != 0 {
-		t.Fatalf("warm VM left behind (state=%s, `tart run` processes=%d)", state, processes)
-	}
-	requireHostSlotsFree(t, p)
 }
 
 // A VM keeps running when the runner inside it dies. WaitInstance must

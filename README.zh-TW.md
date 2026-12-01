@@ -86,7 +86,6 @@ Go cache-v2 接收器。具備快取能力的 runner 與 BuildKit 容器透過
 - **每個工作獨立的 Docker-in-Docker** — 可選用私人、用完即丟的 daemon，預設仍維持共用主機 socket
 - **透過 Tart 執行 macOS 與 Linux VM** — 使用原生 Apple Virtualization.framework，搭配 APFS 寫入時複製（Copy-on-Write）複製機制
 - **Tart 網路** — 預設使用共用 NAT，也可選擇橋接至主機網路介面
-- **VM 預熱集區** — 預先啟動 Tart VM，即時接手工作（約 2 秒，冷啟動則約需 30 秒）
 - **原生 Actions 快取（Docker 選用）** — 內建 cache-v2 接收器，提供主機本機保留設定與狀態資訊
 - **共用工作磁碟區** — 可選用具名 Docker 磁碟區，讓工作明確交接檔案
 - **支援多個組織** — 單一程序即可管理多個 runner 規模集，並混用 Docker 與 Tart 供應器

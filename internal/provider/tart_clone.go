@@ -10,15 +10,10 @@ import (
 // of TART_HOME has too little free space, or its free space cannot be read.
 var ErrBelowCloneFloor = errors.New("clone floor")
 
-// CheckStart avoids registering a cold runner when cloning cannot proceed.
-// A ready warm VM needs no clone; StartInstance rechecks before waiting for
-// a replacement if that VM exits or is consumed.
+// CheckStart avoids registering a runner when cloning cannot proceed.
 func (p *TartProvider) CheckStart(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
-	}
-	if len(p.pool) > 0 {
-		return nil
 	}
 	return p.cloneFloor.Check(p.home)
 }

@@ -210,7 +210,7 @@ Docker 用戶端以非 root 執行，不代表 Docker daemon 本身是 rootless�
 連續失敗五次後，進入五分鐘冷卻。可在全域預設或個別規模集的 `[retry]` 設定
 `initial`、`max`、`cooldown-after`、`cooldown`。新的需求回呼無法繞過期限，
 佇列為空時仍會補足最低 runner 數。確認復原只會重設對應的失敗 generation。
-Tart 暖池各 slot 分別記錄重試；工作執行期間退出與清理重試不會累加啟動失敗。
+工作執行期間退出與清理重試不會累加啟動失敗。
 `runner status` 與健康 JSON 會顯示就緒狀態、重試期限及安全的失敗資訊。
 
 失敗診斷預設啟用，放在實際開啟的日誌檔旁的 `diagnostics/`，包含 fallback 路徑。

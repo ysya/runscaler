@@ -173,38 +173,3 @@ func TestTartProcess_ShutdownWaitsForVMProcessToBeGone(t *testing.T) {
 		t.Fatal("host slot still held after Shutdown")
 	}
 }
-
-// A warm VM belongs to no instance, so only Shutdown can end it and delete
-// its clone. The pool worker is already preparing the next VM by then, and
-// Shutdown may interrupt that at any step, a `tart clone` included.
-func TestTartProcess_ShutdownEndsAndDeletesWarmVMs(t *testing.T) {
-	p := newProcessTartProvider(t)
-	p.poolSize = 1
-	p.StartPool(context.Background())
-	deadline := time.Now().Add(5 * time.Second)
-	for len(p.pool) == 0 {
-		if time.Now().After(deadline) {
-			p.Shutdown(context.Background())
-			t.Fatal("warm VM never became ready")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	running := 0
-	for _, name := range vmDirectories(t, p) {
-		if vmProcessAlive(t, p, name) {
-			running++
-		}
-	}
-	if running == 0 {
-		t.Fatal("test setup: the pool reports a warm VM but none is running")
-	}
-
-	p.Shutdown(context.Background())
-
-	if got := vmDirectories(t, p); len(got) != 0 {
-		t.Fatalf("warm VMs left after Shutdown: %v", got)
-	}
-	if !hostSlotsAllFree(p) {
-		t.Fatal("host slot still held after Shutdown")
-	}
-}

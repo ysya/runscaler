@@ -140,7 +140,7 @@ function renderSets() {
     card.append(basics);
     const docker = details(t('Docker options and cache', 'Docker 選項與快取', 'Docker のオプションとキャッシュ'), t('Configure shared volumes, Docker cleanup, and native or external Actions cache.', '設定共用 volume、Docker 清理，以及內建或外部 Actions 快取。', '共有ボリューム、Docker のクリーンアップ、内蔵または外部の Actions キャッシュを設定します。'), 'docker', index, scale.docker, groups.docker, oldOpen[index * 3] ?? false);
     docker.dataset.provider = 'docker';
-    const tart = details(t('Tart options and cache', 'Tart 選項與快取', 'Tart のオプションとキャッシュ'), t('VM resources, network, warm pool, and OCI/IPSW cache retention.', 'VM 資源、網路、預熱池與 OCI/IPSW 快取保留策略。', 'VM のリソース、ネットワーク、ウォームプール、OCI/IPSW キャッシュの保持を設定します。'), 'tart', index, scale.tart, groups.tart, oldOpen[index * 3 + 1] ?? false);
+    const tart = details(t('Tart options and cache', 'Tart 選項與快取', 'Tart のオプションとキャッシュ'), t('VM resources, network, and OCI/IPSW cache retention.', 'VM 資源、網路與 OCI/IPSW 快取保留策略。', 'VM のリソース、ネットワーク、OCI/IPSW キャッシュの保持を設定します。'), 'tart', index, scale.tart, groups.tart, oldOpen[index * 3 + 1] ?? false);
     tart.dataset.provider = 'tart';
     card.append(docker, tart, details(t('Retry behavior', '重試設定', '再試行の設定'), '', 'retry', index, scale.retry, groups.retry, oldOpen[index * 3 + 2] ?? false));
     scaleList.append(card);

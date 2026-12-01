@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"log/slog"
 	"reflect"
 	"testing"
@@ -53,7 +52,7 @@ func TestScaleSetRuntimeNewProvider_SelectsByProviderKind(t *testing.T) {
 	tart := validScaleSet("tart", 0)
 	tart.Provider = "tart"
 	tartRT := &scaleSetRuntime{config: tart, logger: logger, tart: &tartRuntime{host: provider.NewTartHostCoordinator(2)}}
-	if _, ok := tartRT.newProvider(context.Background(), managerDeps{}).(*provider.TartProvider); !ok {
+	if _, ok := tartRT.newProvider(managerDeps{}).(*provider.TartProvider); !ok {
 		t.Error("a Tart runtime must build a TartProvider")
 	}
 
@@ -62,7 +61,7 @@ func TestScaleSetRuntimeNewProvider_SelectsByProviderKind(t *testing.T) {
 		logger: logger,
 		docker: &dockerRuntime{client: &dockerclient.Client{}, pulls: provider.NewDockerImagePullCoordinator()},
 	}
-	if _, ok := dockerRT.newProvider(context.Background(), managerDeps{}).(*provider.DockerProvider); !ok {
+	if _, ok := dockerRT.newProvider(managerDeps{}).(*provider.DockerProvider); !ok {
 		t.Error("a Docker runtime must build a DockerProvider")
 	}
 }
@@ -90,7 +89,7 @@ func TestScaleSetRuntimeNewProvider_PassesSharedBackendsAndLogCapture(t *testing
 	field := func(p any, name string) reflect.Value { return reflect.ValueOf(p).Elem().FieldByName(name) }
 
 	for _, rt := range runtimes[:2] {
-		p := rt.newProvider(context.Background(), managerDeps{})
+		p := rt.newProvider(managerDeps{})
 		if field(p, "coordinator").Pointer() != reflect.ValueOf(b.tartHost).Pointer() {
 			t.Errorf("%s: the Tart provider must share the host coordinator", rt.config.ScaleSetName)
 		}
@@ -107,7 +106,7 @@ func TestScaleSetRuntimeNewProvider_PassesSharedBackendsAndLogCapture(t *testing
 		{name: "capture off with a store", deps: managerDeps{diagnostics: store}},
 		{name: "capture on with a store", deps: managerDeps{captureLogs: true, diagnostics: store}, wantCapture: true},
 	} {
-		p := runtimes[2].newProvider(context.Background(), tc.deps)
+		p := runtimes[2].newProvider(tc.deps)
 		if field(p, "dockerClient").Elem().Pointer() != reflect.ValueOf(client).Pointer() {
 			t.Errorf("%s: the Docker provider must carry the client for its socket", tc.name)
 		}

@@ -57,8 +57,8 @@
 
       <section id="macos">
         <h2>Apple Silicon 上用完即移除的 macOS runner</h2>
-        <p>需要每個工作使用全新 VM 的 Xcode 或其他 macOS 工作流程，可以選擇 Tart。Runscaler 會複製準備好的映像檔、啟動 VM、註冊 GitHub runner，並在工作結束後移除 VM。選用暖池可預先準備 VM。</p>
-        <p>主機必須是安裝 Tart 的 Apple Silicon Mac。請選擇相容的 macOS／Xcode 映像檔，並以已登入使用者的 LaunchAgent 執行管理程序。macOS 客體共用每台主機最多兩台執行中 VM 的限制。請為映像檔、複製的 VM 與暖池規劃 CPU、記憶體與磁碟容量。</p>
+        <p>需要每個工作使用全新 VM 的 Xcode 或其他 macOS 工作流程，可以選擇 Tart。Runscaler 會複製準備好的映像檔、啟動 VM、註冊 GitHub runner，並在工作結束後移除 VM。</p>
+        <p>主機必須是安裝 Tart 的 Apple Silicon Mac。請選擇相容的 macOS／Xcode 映像檔，並以已登入使用者的 LaunchAgent 執行管理程序。macOS 客體共用每台主機最多兩台執行中 VM 的限制。請為映像檔、複製的 VM 與待命的 runner 規劃 CPU、記憶體與磁碟容量。</p>
         <p>Tart 也可在同一台 Apple Silicon 主機執行準備好的 arm64 Linux 客體。Linux 客體不占用 macOS VM 名額，但容量仍受主機資源限制；這不代表能在 Linux 主機使用 Tart 後端。</p>
         <p>先完成 <a href="https://github.com/ysya/runscaler/blob/main/docs/deployment.zh-TW.md#tart-prerequisites-macos">Tart 先決條件</a>，再到<a href="../configure/zh-TW.html">設定產生器選擇 Tart</a>，依照 <a href="https://github.com/ysya/runscaler/blob/main/README.zh-TW.md#macos-user-service">macOS 快速開始</a>操作。請固定並維護映像檔與 GitHub runner 版本。</p>
       </section>

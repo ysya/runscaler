@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ysya/runscaler/internal/backoff"
@@ -273,6 +274,13 @@ type TartProvider struct {
 
 	// activeVMs tracks runner VMs for exit watching and cleanup.
 	activeVMs typedSyncMap[string, *warmVM]
+
+	// vms holds every VM whose `tart run` has not returned. Shutdown ends
+	// them through it, because a VM that is booting or sits in the pool is in
+	// no other place Shutdown can reach. Shutdown sets closing before it reads
+	// vms, so a VM that is stored too late to be read ends itself.
+	vms     typedSyncMap[string, *warmVM]
+	closing atomic.Bool
 }
 
 // NewTartProviderWithCoordinator creates a TartProvider from scale set config.
@@ -389,11 +397,14 @@ func (p *TartProvider) fillPool(slot int) {
 		case p.pool <- vm:
 			// VM was consumed by StartInstance, loop to create replacement
 		case <-vm.done:
-			// VM died while waiting in the pool — clean up and recreate
-			p.logger.Warn("Warm VM died in pool, replacing",
-				slog.String("name", vm.name),
-				slog.Int("slot", slot),
-			)
+			// VM died while waiting in the pool — clean up and recreate.
+			// Shutdown ends the VM too, and that is not worth a warning.
+			if p.poolCtx.Err() == nil {
+				p.logger.Warn("Warm VM died in pool, replacing",
+					slog.String("name", vm.name),
+					slog.Int("slot", slot),
+				)
+			}
 			p.destroyVM(vm)
 			// loop back to create a new one
 		case <-p.poolCtx.Done():
@@ -482,7 +493,7 @@ func (p *TartProvider) bootVM(ctx context.Context, name string) (*warmVM, error)
 			args = append(args, "--memory", strconv.Itoa(p.memory))
 		}
 		if _, err := p.cmd.Run(ctx, "tart", args...); err != nil {
-			_, _ = p.cmd.Run(context.WithoutCancel(ctx), "tart", "delete", name)
+			deleteClone()
 			releaseSlot()
 			return nil, fmt.Errorf("failed to configure VM resources: %w", err)
 		}
@@ -529,20 +540,27 @@ func (p *TartProvider) bootVM(ctx context.Context, name string) (*warmVM, error)
 			slog.String("name", name), slog.Any("error", err))
 	}
 
-	// 4. Start VM in background (tart run blocks until VM shuts down)
-	vmCtx, vmCancel := context.WithCancel(ctx)
+	// 4. Start VM in background (tart run blocks until VM shuts down). ctx
+	// bounds only this start: a drain cancels it while the VM may be running
+	// a job, so the VM runs until destroyVM, RemoveInstance or Shutdown ends it.
+	vmCtx, vmCancel := context.WithCancel(context.WithoutCancel(ctx))
 	vmDone := make(chan struct{})
+	vm := &warmVM{name: name, cancel: vmCancel, done: vmDone, slot: slot}
+	p.vms.Store(name, vm)
 	go func() {
 		defer vmCancel()
 		defer close(vmDone)
+		defer p.vms.CompareAndDelete(name, vm)
 		if _, err := p.cmd.Run(vmCtx, "tart", p.runArgs(name)...); err != nil {
 			if vmCtx.Err() == nil {
 				p.logger.Error("VM exited unexpectedly", slog.String("name", name), slog.Any("error", err))
 			}
 		}
 	}()
+	if p.closing.Load() {
+		vmCancel() // Shutdown has already ended the VMs it could see
+	}
 
-	vm := &warmVM{name: name, cancel: vmCancel, done: vmDone, slot: slot}
 	// 5. Wait for Guest Agent to be ready (tart exec <name> true)
 	if err := p.waitForExec(ctx, name); err != nil {
 		p.destroyVM(vm)
@@ -650,8 +668,13 @@ func (p *TartProvider) releaseVMWhenExited(vm *warmVM) {
 // VM is known to be stopped; reusing it after failed cleanup could exceed the
 // Apple host-wide two-VM limit.
 func (p *TartProvider) destroyVM(vm *warmVM) {
+	p.destroyVMWithin(context.Background(), vm)
+}
+
+// destroyVMWithin is destroyVM for a caller that has its own deadline.
+func (p *TartProvider) destroyVMWithin(ctx context.Context, vm *warmVM) {
 	vm.cancel()
-	cleanCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	cleanCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	_, stopErr := p.cmd.Run(cleanCtx, "tart", "stop", vm.name)
 	_, deleteErr := p.cmd.Run(cleanCtx, "tart", "delete", vm.name)
@@ -796,20 +819,65 @@ func (p *TartProvider) WaitInstance(ctx context.Context, instanceID string) erro
 	}
 }
 
-// Shutdown stops the warm pool and cleans up any idle VMs.
+// vmExitGrace is how long Shutdown waits for the `tart run` processes it
+// killed to be gone. The kill does not wait for the guest, so this is short,
+// and it is not taken from ctx: removals that hung may have used ctx up.
+const vmExitGrace = 5 * time.Second
+
+// Shutdown stops the warm pool, deletes its idle VMs, and ends every VM that
+// is still running. A VM outlives the context that started it, so nothing
+// else ends one that was never removed or whose removal failed. ctx bounds
+// the cleanup of the pool.
 func (p *TartProvider) Shutdown(ctx context.Context) {
 	if p.poolStop != nil {
 		p.poolStop()
-		// Drain remaining warm VMs from the pool
-		for {
+	}
+	p.activeVMs.Range(func(name string, vm *warmVM) bool {
+		if !vmExited(vm) {
+			p.logger.Warn("Stopping VM still running at shutdown", slog.String("name", name))
+		}
+		return true
+	})
+	p.closing.Store(true)
+	var running []*warmVM
+	p.vms.Range(func(_ string, vm *warmVM) bool {
+		vm.cancel()
+		running = append(running, vm)
+		return true
+	})
+
+	if p.poolStop != nil {
+		// A worker that has just booted a VM may still hand it over rather
+		// than destroy it, so empty the pool only once the workers are gone.
+		workersGone := make(chan struct{})
+		go func() { defer close(workersGone); p.poolWg.Wait() }()
+		select {
+		case <-workersGone:
+		case <-ctx.Done():
+			p.logger.Warn("Warm pool workers still stopping at the shutdown deadline")
+		}
+		for emptied := false; !emptied; {
 			select {
 			case vm := <-p.pool:
 				p.logger.Debug("Cleaning up warm VM", slog.String("name", vm.name))
-				p.destroyVM(vm)
+				p.destroyVMWithin(ctx, vm)
 			default:
-				p.poolWg.Wait()
-				return
+				emptied = true
 			}
+		}
+	}
+
+	// Returning lets the process exit, and a `tart run` that is still being
+	// killed then would outlive it.
+	grace, cancel := context.WithTimeout(context.WithoutCancel(ctx), vmExitGrace)
+	defer cancel()
+	for _, vm := range running {
+		select {
+		case <-vm.done:
+			p.releaseVM(vm)
+		case <-grace.Done():
+			p.logger.Error("VM process still running at shutdown", slog.String("name", vm.name))
+			p.releaseVMWhenExited(vm)
 		}
 	}
 }
@@ -919,7 +987,14 @@ func (p *TartProvider) runRunner(ctx context.Context, vmName, jitConfig string) 
 	// Hand the VM over only once the runner holds a session with GitHub. A
 	// runner that dies or never connects leaves the VM running, so nothing
 	// else would notice while its job stays queued.
-	return p.waitRunnerListening(ctx, vmName)
+	err := p.waitRunnerListening(ctx, vmName)
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		// A drain cancelled the wait, not the runner: it is started and may
+		// have taken a job since the last check. Hand the VM over, so the
+		// caller removes it only after GitHub has said the runner is idle.
+		return nil
+	}
+	return err
 }
 
 // defaultRunnerPoll spaces the readiness checks while a runner starts. Each

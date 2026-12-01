@@ -280,3 +280,85 @@ func TestJobCompletingDuringDeregistrationLetsRemovalProceed(t *testing.T) {
 		t.Fatal("duplicate completion must not be recorded twice")
 	}
 }
+
+// handBackProvider gives its instance back when a start is cancelled, as the
+// Tart provider does once the runner inside the VM is started.
+type handBackProvider struct {
+	mockProvider
+	starting chan string
+}
+
+func (p *handBackProvider) StartInstance(ctx context.Context, name, _ string) (string, error) {
+	p.starting <- name
+	<-ctx.Done()
+	return "res-" + name, nil
+}
+
+// A drain cancels a start that may already have a runner online, and GitHub
+// can have assigned that runner a job. The drain must ask GitHub before it
+// removes the instance, as it does for every runner that looks idle.
+func TestDrainAsksGitHubAboutRunnerWhoseStartItCancelled(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		removeErr error
+		wantKept  bool
+	}{
+		{name: "assigned runner stays", removeErr: errJobStillRunning, wantKept: true},
+		{name: "idle runner is removed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &handBackProvider{starting: make(chan string, 1)}
+			ms := &mockScaleset{removeErr: map[int]error{1: tc.removeErr}}
+			s := NewScaleSetController(1, 0, 1, p, ms, slog.New(slog.DiscardHandler))
+			defer s.Shutdown(context.Background())
+			ctx := context.Background()
+			if _, err := s.HandleDesiredRunnerCount(ctx, 1); err != nil {
+				t.Fatal(err)
+			}
+			var name string
+			select {
+			case name = <-p.starting:
+			case <-time.After(2 * time.Second):
+				t.Fatal("provider never started")
+			}
+
+			done := make(chan error, 1)
+			go func() { done <- s.Drain(ctx) }()
+			waitFor(t, func() bool { return slices.Contains(ms.deregisteredIDs(), 1) }, "drain did not ask GitHub about the runner")
+
+			if tc.wantKept {
+				waitFor(t, func() bool {
+					phase, ok := s.instances.phase(name)
+					return ok && phase == instanceBusy
+				}, "assigned runner was not kept as busy")
+				if p.removedCount() != 0 {
+					t.Fatal("drain destroyed a runner GitHub had assigned a job to")
+				}
+				for _, deliver := range []func() error{
+					func() error {
+						return s.HandleJobStarted(ctx, &scaleset.JobStarted{JobMessageBase: scaleset.JobMessageBase{JobID: "job-1"}, RunnerName: name})
+					},
+					func() error {
+						return s.HandleJobCompleted(ctx, &scaleset.JobCompleted{JobMessageBase: scaleset.JobMessageBase{JobID: "job-1"}, RunnerName: name})
+					},
+				} {
+					if err := deliver(); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("Drain: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("drain did not finish")
+			}
+			if !containsString(p.removed, "res-"+name) {
+				t.Fatal("instance was not removed by the end of the drain")
+			}
+		})
+	}
+}

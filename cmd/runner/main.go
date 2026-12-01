@@ -647,9 +647,6 @@ func runScaleSetController(ctx context.Context, deps managerDeps, rt *scaleSetRu
 	// Set user agent info
 	scalesetClient.SetSystemInfo(config.NewSystemInfo(scaleSet.ID, version))
 
-	// Create the instance provider once; it persists across reconnections.
-	instanceProvider := rt.newProvider(ctx, deps)
-
 	// deps.guard is a *diskguard.Guard; only wrap it into the controller.DiskChecker
 	// option when non-nil so a disabled guard doesn't become a non-nil
 	// interface holding a nil pointer (which would panic the first time
@@ -676,6 +673,11 @@ func runScaleSetController(ctx context.Context, deps managerDeps, rt *scaleSetRu
 	if rt.config.MinRunners.Auto {
 		controllerOpts = append(controllerOpts, controller.WithAutoMinRunners())
 	}
+	// Create the instance provider once; it persists across reconnections.
+	// A Tart provider starts booting its warm pool here and only Shutdown
+	// ends those VMs, so nothing that can fail may come between this and the
+	// deferred Shutdown.
+	instanceProvider := rt.newProvider(ctx, deps)
 	s = controller.NewScaleSetController(scaleSet.ID, rt.config.MinRunners.Fixed, rt.maxRunners, instanceProvider, scalesetClient, rt.logger, controllerOpts...)
 	defer s.Shutdown(context.WithoutCancel(ctx))
 	if sweeper != nil {

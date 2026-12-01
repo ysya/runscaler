@@ -31,6 +31,13 @@ func (m *typedSyncMap[K, V]) Range(fn func(key K, value V) bool) {
 	})
 }
 
+// CompareAndDelete deletes key only while it still holds value, so a late
+// cleanup cannot remove a newer entry stored under the same key. V must be
+// comparable, as sync.Map.CompareAndDelete requires.
+func (m *typedSyncMap[K, V]) CompareAndDelete(key K, value V) bool {
+	return m.values.CompareAndDelete(key, value)
+}
+
 func (m *typedSyncMap[K, V]) LoadAndDelete(key K) (value V, ok bool) {
 	raw, ok := m.values.LoadAndDelete(key)
 	if ok && raw != nil {

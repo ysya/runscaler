@@ -97,8 +97,10 @@ scripts/prepare-tart-test-image.sh ghcr.io/cirruslabs/macos-sequoia-base:latest
 
 ```bash
 export RUNSCALER_TEST_TART_IMAGE=runscaler-test-base
-go test ./internal/provider ./internal/controller -run TestTartIntegration_ -count=1 -v -timeout 20m
+go test -p 1 ./internal/provider ./internal/controller -run TestTartIntegration_ -count=1 -v -timeout 20m
 ```
+
+`-p 1` 讓兩個 package 依序執行。兩者都會自己開 VM，而 macOS host 同時只能跑兩台，並行執行會互相搶。
 
 | 變數 | 意義 |
 | --- | --- |

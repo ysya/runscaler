@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -26,10 +27,15 @@ func (g TartGuest) String() string {
 	return "macos"
 }
 
-// DetectTartGuest reads the guest OS from a temporary clone of image.
-// OCI image references have no local config.json until Tart clones them.
-// The clone passes floor like every other clone (CloneTartVM).
+// DetectTartGuest reads the guest OS of image from the config.json Tart
+// already keeps for it, which costs nothing. Only when that file cannot
+// answer (the image is not stored yet, or Tart stores it somewhere this code
+// does not know) does it read the config of a temporary clone instead. That
+// clone passes floor like every other clone (CloneTartVM).
 func DetectTartGuest(ctx context.Context, runner CommandRunner, home, image string, floor CloneFloor) (TartGuest, error) {
+	if guest, ok := tartGuestFromStore(home, image); ok {
+		return guest, nil
+	}
 	release, err := AcquireTartInspectionLock(ctx, home)
 	if err != nil {
 		return TartGuestMacOS, err
@@ -88,6 +94,70 @@ func TartHomeDir(home string) (string, error) {
 	return filepath.Join(userHome, ".tart"), nil
 }
 
+// tartGuestFromStore reads the guest OS of image from Tart's own storage. It
+// reports false whenever that does not give a definite answer, and the
+// caller then asks Tart for a clone.
+func tartGuestFromStore(home, image string) (TartGuest, bool) {
+	tartHome, err := TartHomeDir(home)
+	if err != nil {
+		return TartGuestMacOS, false
+	}
+	path, ok := tartStoredConfigPath(tartHome, image)
+	if !ok {
+		return TartGuestMacOS, false
+	}
+	cfg, err := readTartConfigFile(path)
+	if err != nil {
+		return TartGuestMacOS, false
+	}
+	guest, err := tartGuestFromConfig(cfg)
+	return guest, err == nil
+}
+
+// tartStoredConfigPath returns where Tart keeps the config.json of image
+// under tartHome. It reports false for a name it cannot place.
+//
+// Tart keeps a local VM in vms/<name> and a pulled image in
+// cache/OCIs/<host>/<namespace>/<reference>. The host has its ":" written as
+// "%3A". The reference is a tag, "latest" when the name has none, or a
+// "sha256:" digest, and a tag is a link to the directory of the digest it
+// names. A name with a "/" is a pulled image; a local VM name cannot have
+// one. (VMStorageLocal, VMStorageOCI and RemoteName in Tart's source, read at
+// 2.40.1 and unchanged on its main branch in December 2026.)
+func tartStoredConfigPath(tartHome, image string) (string, bool) {
+	host, rest, pulled := strings.Cut(image, "/")
+	if !pulled {
+		if !plainPathPart(image) {
+			return "", false
+		}
+		return filepath.Join(tartHome, "vms", image, "config.json"), true
+	}
+	namespace, reference := rest, "latest"
+	if at := strings.LastIndex(rest, "@"); at >= 0 {
+		namespace, reference = rest[:at], rest[at+1:]
+		if !strings.HasPrefix(reference, "sha256:") {
+			return "", false
+		}
+	} else if colon := strings.LastIndex(rest, ":"); colon > strings.LastIndex(rest, "/") {
+		namespace, reference = rest[:colon], rest[colon+1:]
+	}
+	parts := []string{tartHome, "cache", "OCIs", strings.ReplaceAll(host, ":", "%3A")}
+	parts = append(parts, strings.Split(namespace, "/")...)
+	parts = append(parts, reference, "config.json")
+	for _, part := range parts[3:] {
+		if !plainPathPart(part) {
+			return "", false
+		}
+	}
+	return filepath.Join(parts...), true
+}
+
+// plainPathPart reports whether s is one ordinary path element, so a name
+// built from it cannot point outside the directory it is joined to.
+func plainPathPart(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, "/\\\x00")
+}
+
 // readTartVMConfig decodes the config.json of the local VM name. home is
 // resolved as in TartHomeDir.
 func readTartVMConfig(home, name string) (map[string]any, error) {
@@ -95,7 +165,12 @@ func readTartVMConfig(home, name string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(filepath.Join(tartHome, "vms", name, "config.json"))
+	return readTartConfigFile(filepath.Join(tartHome, "vms", name, "config.json"))
+}
+
+// readTartConfigFile decodes one config.json written by Tart.
+func readTartConfigFile(path string) (map[string]any, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read VM config: %w", err)
 	}

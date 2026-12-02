@@ -388,7 +388,7 @@ func (p *TartProvider) bootVM(ctx context.Context, name string) (*runnerVM, erro
 	deleteClone := func() {
 		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		_, _ = p.cmd.Run(cleanCtx, "tart", "delete", name)
+		_ = p.deleteVM(cleanCtx, name)
 	}
 
 	// 1. Clone base image (APFS copy-on-write, near-instant), unless the
@@ -452,9 +452,7 @@ func (p *TartProvider) bootVM(ctx context.Context, name string) (*runnerVM, erro
 	}
 	if err := macErr; err != nil {
 		if p.netBridged != "" {
-			cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			_, _ = p.cmd.Run(cleanCtx, "tart", "delete", name)
-			cancel()
+			deleteClone()
 			releaseSlot()
 			return nil, fmt.Errorf("failed to configure bridged VM MAC: %w", err)
 		}
@@ -586,6 +584,21 @@ func (p *TartProvider) releaseVMWhenExited(vm *runnerVM) {
 	})
 }
 
+// deleteVM deletes a VM this provider cloned and has no more use for, and
+// returns what `tart delete` returned. A failure is logged here, since the
+// callers carry on: the VM then stays on disk, with whatever it wrote, until
+// orphan cleanup removes it. A VM that is already gone is not worth a log
+// line, but it is still returned as the error it was, because a caller that
+// reads success as proof the VM has stopped must not get it from a guess.
+func (p *TartProvider) deleteVM(ctx context.Context, name string) error {
+	_, err := p.cmd.Run(ctx, "tart", "delete", name)
+	if err != nil && !tartInstanceAbsent(err) {
+		p.logger.Warn("Failed to delete VM; it stays on disk until orphan cleanup removes it",
+			slog.String("name", name), slog.Any("error", err))
+	}
+	return err
+}
+
 // destroyVM stops and deletes a VM whose start failed. The slot is released
 // only after the VM is known to be stopped; reusing it after failed cleanup
 // could exceed the Apple host-wide two-VM limit.
@@ -594,7 +607,7 @@ func (p *TartProvider) destroyVM(vm *runnerVM) {
 	cleanCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_, stopErr := p.cmd.Run(cleanCtx, "tart", "stop", vm.name)
-	_, deleteErr := p.cmd.Run(cleanCtx, "tart", "delete", vm.name)
+	deleteErr := p.deleteVM(cleanCtx, vm.name)
 	if stopErr == nil || deleteErr == nil || vmExited(vm) {
 		p.releaseVM(vm)
 		return
@@ -665,6 +678,12 @@ func tartInstanceAbsent(err error) bool {
 	if err == nil {
 		return false
 	}
+	// A `tart` that could not be run reports "executable file not found",
+	// which says nothing about any VM.
+	var notRun *exec.Error
+	if errors.As(err, &notRun) {
+		return false
+	}
 	message := strings.ToLower(err.Error())
 	return strings.Contains(message, "not found") ||
 		strings.Contains(message, "does not exist") ||
@@ -684,16 +703,26 @@ func tartCloneNameTaken(err error) bool {
 // runner process: the runner is briefly absent while it restarts to update
 // itself. Each check is a `tart exec` round trip, bounded by
 // runnerCheckTimeout.
+//
+// A check that could not reach the guest counts as neither. A guest that
+// stays unreachable would hide a dead runner for good, so after
+// runnerUncheckedAfter such checks in a row, about five minutes, the runner
+// is reported as well. Reporting is safe to do on little evidence: the
+// caller asks GitHub before it removes anything.
 const (
 	defaultRunnerWatchPoll = 20 * time.Second
 	runnerGoneAfter        = 3
+	runnerUncheckedAfter   = 15
 	runnerCheckTimeout     = 10 * time.Second
 )
 
-// WaitInstance returns nil once the VM has stopped or the runner inside it is
-// gone. A VM keeps running when its runner dies, so watching the VM alone
-// would count a dead idle runner as capacity for good. The VM is left
-// running: removing it is the caller's decision.
+// WaitInstance returns nil once the VM has stopped, and ErrRunnerGone once the
+// runner inside a VM that still runs is gone or can no longer be checked. A VM
+// keeps running when its
+// runner dies, so watching the VM alone would count a dead idle runner as
+// capacity for good. The two results differ because only a stopped VM is
+// certain to hold no job. The VM is left running: removing it is the caller's
+// decision.
 func (p *TartProvider) WaitInstance(ctx context.Context, instanceID string) error {
 	vm, ok := p.activeVMs.Load(instanceID)
 	if !ok {
@@ -701,7 +730,7 @@ func (p *TartProvider) WaitInstance(ctx context.Context, instanceID string) erro
 	}
 	poll := time.NewTicker(cmp.Or(p.runnerWatchPoll, defaultRunnerWatchPoll))
 	defer poll.Stop()
-	missing := 0
+	missing, unchecked := 0, 0
 	for {
 		select {
 		case <-vm.done:
@@ -716,14 +745,21 @@ func (p *TartProvider) WaitInstance(ctx context.Context, instanceID string) erro
 		switch {
 		case err != nil:
 			// The guest could not be asked, which says nothing about the runner.
+			unchecked++
 		case alive:
-			missing = 0
+			missing, unchecked = 0, 0
 		default:
 			missing++
+			unchecked = 0
 		}
 		if missing >= runnerGoneAfter {
 			p.logger.Warn("Runner process is gone while its VM still runs", slog.String("name", instanceID))
-			return nil
+			return ErrRunnerGone
+		}
+		if unchecked >= runnerUncheckedAfter {
+			p.logger.Warn("Runner could not be checked for a while; its VM still runs",
+				slog.String("name", instanceID), slog.Int("failedChecks", unchecked), slog.Any("error", err))
+			return ErrRunnerGone
 		}
 	}
 }
@@ -845,6 +881,28 @@ func writeJITCmd(path, jitConfig string) string {
 	return fmt.Sprintf("umask 077; printf %%s %s > %s", shell.Quote(jitConfig), shell.Quote(path))
 }
 
+// secretFreeError is an error whose text has had secrets removed. It still
+// unwraps to the original, so errors.Is and errors.As see the same cause.
+type secretFreeError struct {
+	err  error
+	text string
+}
+
+func (e *secretFreeError) Error() string { return e.text }
+func (e *secretFreeError) Unwrap() error { return e.err }
+
+// withoutSecrets returns err with every secret cut out of its text. Name the
+// longest secret first when one contains another.
+func withoutSecrets(err error, secrets ...string) error {
+	text := err.Error()
+	for _, secret := range secrets {
+		if secret != "" {
+			text = strings.ReplaceAll(text, secret, "[redacted]")
+		}
+	}
+	return &secretFreeError{err: err, text: text}
+}
+
 // Uses Virtio gRPC (Guest Agent) instead of SSH — no network dependency.
 func (p *TartProvider) runRunner(ctx context.Context, vmName, jitConfig string) error {
 	// Before the runner first dials GitHub, so it starts on the network
@@ -861,10 +919,18 @@ func (p *TartProvider) runRunner(ctx context.Context, vmName, jitConfig string) 
 	// delimiter could otherwise be injected by a malicious response.
 	writeJIT := writeJITCmd(jitConfigPath, jitConfig)
 	if _, err := p.cmd.Run(ctx, "tart", "exec", vmName, "sh", "-c", writeJIT); err != nil {
-		return fmt.Errorf("failed to write JIT config on %s: %w", vmName, err)
+		// A failed command reports its arguments, and this one carries the
+		// JIT config, which registers a runner with GitHub.
+		return fmt.Errorf("failed to write JIT config on %s: %w", vmName, withoutSecrets(err, writeJIT, jitConfig))
 	}
 
 	if _, err := p.cmd.Run(ctx, "tart", "exec", vmName, "sh", "-c", runnerStartCmd(runScript, jitConfigPath)); err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			// A drain cancelled the start while this command was in flight. It
+			// may have run in the guest without its reply reaching the host,
+			// so a runner may be up. Hand the VM over, as below.
+			return nil
+		}
 		return fmt.Errorf("failed to start runner on %s: %w", vmName, err)
 	}
 
@@ -897,10 +963,13 @@ func (p *TartProvider) waitRunnerListening(ctx context.Context, vmName string) e
 			return err
 		}
 		alive, err := p.runnerAlive(ctx, vmName)
-		if err != nil {
+		if err != nil && ctx.Err() != nil {
 			return fmt.Errorf("runner readiness check failed on %s: %w", vmName, err)
 		}
-		if !alive {
+		// A check that could not reach the guest says nothing about the
+		// runner, which may be connecting right now. Keep looking for its
+		// ready line; the timeout below ends a start that never shows one.
+		if err == nil && !alive {
 			// Guest-agent startup and Runner.Listener creation are asynchronous.
 			// A missing process before any log exists is not evidence of failure.
 			if log := p.runnerLogTail(ctx, vmName); strings.TrimSpace(log) != "" {
@@ -921,7 +990,16 @@ func (p *TartProvider) waitRunnerListening(ctx context.Context, vmName string) e
 	}
 	alive, err := p.runnerAlive(ctx, vmName)
 	if err != nil {
-		return fmt.Errorf("runner readiness check failed on %s after connecting to GitHub: %w", vmName, err)
+		if ctx.Err() != nil {
+			return fmt.Errorf("runner readiness check failed on %s after connecting to GitHub: %w", vmName, err)
+		}
+		// The runner is online and may hold a job by now. A check that could
+		// not reach the guest says nothing about it, so the VM is handed over:
+		// WaitInstance keeps checking the runner, and whoever removes the VM
+		// asks GitHub first.
+		p.logger.Warn("Could not check the runner after it connected to GitHub; keeping its VM",
+			slog.String("name", vmName), slog.Any("error", err))
+		return nil
 	}
 	if !alive {
 		return fmt.Errorf("runner process exited on %s right after connecting to GitHub; runner log:\n%s",

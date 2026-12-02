@@ -89,28 +89,77 @@ func TestTartProvider_WaitInstanceReportsRunnerThatDied(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if err := p.WaitInstance(ctx, instanceID); err != nil {
-		t.Fatalf("WaitInstance() = %v, want nil for a runner that is gone", err)
+	if err := p.WaitInstance(ctx, instanceID); !errors.Is(err, ErrRunnerGone) {
+		t.Fatalf("WaitInstance() = %v, want ErrRunnerGone for a runner that is gone", err)
 	}
 	if cmd.killed(t, instanceID) {
 		t.Fatal("the provider ended the VM itself; removal is the controller's to order")
 	}
 }
 
+// A VM that stopped can hold no job, and one whose runner is gone still can.
+// The caller treats the two differently, so they must not look the same.
+func TestTartProvider_WaitInstanceTellsStoppedVMFromGoneRunner(t *testing.T) {
+	p, _, instanceID := startWatchedVM(t, nil)
+	vm, _ := p.activeVMs.Load(instanceID)
+
+	result := make(chan error, 1)
+	go func() { result <- p.WaitInstance(context.Background(), instanceID) }()
+	vm.cancel() // the VM stops
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("WaitInstance() = %v, want nil for a VM that stopped", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("WaitInstance() did not return after the VM stopped")
+	}
+}
+
 // The runner restarts itself to update, and is briefly absent while it does.
+// Only checks in a row count: a runner seen alive starts the count again.
 func TestTartProvider_WaitInstanceToleratesRunnerRestart(t *testing.T) {
-	p, cmd, instanceID := startWatchedVM(t, errRunnerProcessGone, errRunnerProcessGone, nil)
+	gone := errRunnerProcessGone
+	p, cmd, instanceID := startWatchedVM(t, gone, gone, nil, gone, gone, nil)
 
 	if err := watchUntilChecked(t, p, cmd, instanceID); !errors.Is(err, context.Canceled) {
 		t.Fatalf("WaitInstance() = %v, want it to keep watching a runner that came back", err)
 	}
 }
 
-// A check that could not be made says nothing about the runner.
+// A check that could not be made says nothing about the runner, so a guest
+// that cannot be reached for a while is not a runner that is gone.
 func TestTartProvider_WaitInstanceIgnoresChecksThatFailed(t *testing.T) {
-	p, cmd, instanceID := startWatchedVM(t, errGuestUnreachable)
+	var answers []error
+	for range 2 {
+		for range runnerUncheckedAfter - 1 {
+			answers = append(answers, errGuestUnreachable)
+		}
+		answers = append(answers, nil)
+	}
+	p, cmd, instanceID := startWatchedVM(t, answers...)
 
 	if err := watchUntilChecked(t, p, cmd, instanceID); !errors.Is(err, context.Canceled) {
-		t.Fatalf("WaitInstance() = %v, want it to keep watching when the guest cannot be asked", err)
+		t.Fatalf("WaitInstance() = %v, want it to keep watching when the guest cannot be asked for a while", err)
+	}
+}
+
+// A guest that can never be asked again would hide a dead runner for good,
+// and its VM would count as capacity for as long as it runs. After many
+// checks in a row could not be made, the runner is reported like one that is
+// gone, which makes the caller ask GitHub about it.
+func TestTartProvider_WaitInstanceReportsRunnerThatCanNoLongerBeChecked(t *testing.T) {
+	p, cmd, instanceID := startWatchedVM(t, errGuestUnreachable)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := p.WaitInstance(ctx, instanceID); !errors.Is(err, ErrRunnerGone) {
+		t.Fatalf("WaitInstance() = %v, want ErrRunnerGone once the runner could not be checked for long", err)
+	}
+	if n := cmd.checks.Load(); n < runnerUncheckedAfter {
+		t.Fatalf("runner reported after %d failed checks, want at least %d", n, runnerUncheckedAfter)
+	}
+	if cmd.killed(t, instanceID) {
+		t.Fatal("the provider ended the VM itself; removal is the controller's to order")
 	}
 }

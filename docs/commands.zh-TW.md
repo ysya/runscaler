@@ -183,6 +183,8 @@ Named volume 只有在明確標註 runner 歸屬，或被已確認歸屬的 Buil
 | macOS 使用者 | `~/Library/Logs/runner/runner.log` |
 
 可將 `log-file` 設為明確的路徑，或使用 `log-file = ""` 停用檔案日誌。
+若選取的 Linux systemd 服務設定了 `log-file = ""`，`runner logs` 會讀取該服務的
+journal。若同時有使用者與系統服務，可用 `--scope user` 或 `--scope system` 選取。
 以 root 執行時，`log-file` 必須位於 `/var/log` 下的目錄，且目錄名稱僅能使用
 英文字母、數字、`.`、`_` 或 `-`；若不符合，會改用預設位置並發出警告。
 v0.10 之前的版本會將 `runner.log` 寫在設定檔旁，該檔案會保留在原處。

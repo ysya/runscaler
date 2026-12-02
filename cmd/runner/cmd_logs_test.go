@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -123,6 +124,58 @@ func TestRunLogsSuggestsSudoForUnreadableConfig(t *testing.T) {
 	err := runLogs(c, nil)
 	if err == nil || !strings.Contains(err.Error(), "sudo runner logs") || !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("runLogs() = %v, want a permission error with the sudo hint", err)
+	}
+}
+
+func TestRunLogsWithFileLoggingDisabled(t *testing.T) {
+	dir := t.TempDir()
+	system := installationCandidate{Scope: scopeSystem, Target: &installationTarget{Scope: scopeSystem, ConfigPath: filepath.Join(dir, "system.toml")}}
+	user := installationCandidate{Scope: scopeUser, Target: &installationTarget{Scope: scopeUser, ConfigPath: filepath.Join(dir, "user.toml")}}
+	for _, path := range []string{system.Target.ConfigPath, user.Target.ConfigPath} {
+		if err := os.WriteFile(path, []byte("log-file = \"\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "journalctl"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+
+	both := []installationCandidate{system, user}
+	for _, tc := range []struct {
+		name          string
+		installations []installationCandidate
+		flags         []string
+		journalArgs   string
+	}{
+		{"auto selects system", []installationCandidate{system}, []string{"-n", "8"}, "-u\nrunner\n-n\n8\n"},
+		{"selected user", both, []string{"--scope", "user", "--config", user.Target.ConfigPath, "--lines", "0", "--follow"}, "--user\n-u\nrunner\n-n\n0\n-f\n"},
+		{"another installation's config", both, []string{"--scope", "system", "--config", user.Target.ConfigPath}, ""},
+		{"standalone", nil, []string{"--config", user.Target.ConfigPath}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withInstallations(t, tc.installations)
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+			c := installationCommand(t, "logs")
+			c.Flags().String("config", "", "")
+			c.Flags().IntP("lines", "n", 100, "")
+			c.Flags().BoolP("follow", "f", false, "")
+			if err := c.ParseFlags(tc.flags); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			out := captureStdout(t, func() { err = runLogs(c, nil) })
+			if runtime.GOOS != "linux" || tc.journalArgs == "" {
+				if err == nil || !strings.Contains(err.Error(), "file logging is disabled") || out != "" {
+					t.Fatalf("runLogs() = %v, output %q; want disabled file logging", err, out)
+				}
+				return
+			}
+			if err != nil || out != tc.journalArgs {
+				t.Fatalf("runLogs() = %v, journalctl args %q; want %q", err, out, tc.journalArgs)
+			}
+		})
 	}
 }
 

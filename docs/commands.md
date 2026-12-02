@@ -212,6 +212,9 @@ file's default location depends on who runs it:
 | a user on macOS | `~/Library/Logs/runner/runner.log` |
 
 Set `log-file` to an explicit path, or `log-file = ""` to disable file logging.
+When the selected Linux systemd service uses `log-file = ""`, `runner logs`
+reads that service's journal. Use `--scope user` or `--scope system` to select
+an installation when both exist.
 As root, `log-file` must be in a directory under `/var/log` whose name uses only
 letters, digits, `.`, `_` or `-`; anything else falls back to the default with a
 warning. Releases before v0.10 wrote `runner.log` beside the config; that file is

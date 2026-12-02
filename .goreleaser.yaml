@@ -40,6 +40,10 @@ release:
 
     Before restarting a service, review the [upgrade requirements](https://github.com/ysya/runscaler/blob/{{ .Tag }}/README.md#upgrade-requirements) and validate its configuration with the new binary.
 
+    **Upgrading from v0.25.0 or earlier**
+
+    Remove `[tart] pool-size`, its per-scale-set form and the `--tart-pool-size` flag. A config that still sets `pool-size`, even to `0`, does not load. Set `min-runners` to keep a runner ready before its job arrives.
+
     **Upgrading from v0.24.0 or earlier**
 
     Remove `docker.cache-volumes`, `[[docker.cache]]`, and their per-scale-set forms, including empty overrides. For the enabled native receiver, remove the matching `docker.actions-cache-url` and set `native-actions-cache = true`. A distinct external receiver URL and `shared-volume` are still supported. See the [cache migration and rollback steps](https://github.com/ysya/runscaler/blob/{{ .Tag }}/docs/caching.md#migration-to-actions-cache) before switching workflows. Existing Docker volumes are preserved.

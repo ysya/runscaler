@@ -201,6 +201,13 @@ jobs:
 
 ## 升級前準備
 
+**v0.25.0 之後已移除 Tart 的預熱 VM（warm pool）。** 重啟服務前，請移除 `[tart] pool-size`、各規模集對應的設定
+與 `--tart-pool-size` 旗標。仍設定 `pool-size` 的設定檔無法載入，設為 `0` 也一樣。
+若要在工作抵達前備好 runner，請設定 `min-runners`：固定數量，或以 `"auto"` 在有需求時多備一台。
+每個 Tart runner 現在都從全新的 clone 啟動，Linux 規模集最多執行 `max-runners` 台 VM。
+詳見[設定說明](docs/configuration.zh-TW.md)。最後支援 `pool-size` 的版本為
+[v0.25.0](https://github.com/ysya/runscaler/releases/tag/v0.25.0)。
+
 **v0.24.0 之後的快取設定有破壞相容性變更。** 使用以下設定的服務，請先完成遷移再重啟。
 
 - 從 TOML 移除 `docker.cache-volumes`、`[[docker.cache]]` 及各規模集對應的設定，包括
@@ -229,6 +236,7 @@ jobs:
 | `backend` | `provider` |
 | `docker.shared-volume-ttl` | `docker.shared-volume-max-age` |
 | `tart.cache-space-budget` | `tart.cache-budget` |
+| `tart.pool-size`、`--tart-pool-size` | `min-runners` |
 | `RUNSCALER_TOKEN` 備援 | `RUNNER_TOKEN` |
 
 已移除的 TOML 設定鍵會明確報錯，不會自動翻譯或忽略。仍使用更名過渡期格式的安裝，須先手動準備目前的 binary、config 與服務定義，再升級至此版本。既有資料與舊備份檔案保持原樣。已使用目前 `runner` 格式的 Linux root 系統服務仍受支援，更新與 `--force` 都保留原身分。

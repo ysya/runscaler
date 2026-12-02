@@ -189,6 +189,15 @@ Details for each command are in [docs/commands.md](docs/commands.md).
 
 ## Upgrade requirements
 
+**The Tart warm pool is removed after v0.25.0.** Remove `[tart] pool-size`, its
+per-scale-set form and the `--tart-pool-size` flag before restarting the
+service. A config that still sets `pool-size`, even to `0`, does not load. To
+have a runner ready before its job arrives, set `min-runners` to a fixed count,
+or to `"auto"` for one spare while there is demand. Every Tart runner now starts
+from a fresh clone, and a Linux scale set runs at most `max-runners` VMs. See the
+[configuration guide](docs/configuration.md). The last release that accepts
+`pool-size` is [v0.25.0](https://github.com/ysya/runscaler/releases/tag/v0.25.0).
+
 **Breaking cache changes after v0.24.0.** Update affected configurations before
 restarting the service.
 
@@ -226,6 +235,7 @@ Use the current setting names before upgrading:
 | `backend` | `provider` |
 | `docker.shared-volume-ttl` | `docker.shared-volume-max-age` |
 | `tart.cache-space-budget` | `tart.cache-budget` |
+| `tart.pool-size`, `--tart-pool-size` | `min-runners` |
 | `RUNSCALER_TOKEN` fallback | `RUNNER_TOKEN` |
 
 Removed TOML keys cause an explicit error; they are never silently translated

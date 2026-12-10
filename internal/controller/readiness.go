@@ -25,9 +25,6 @@ func (s *ScaleSetController) waitReady(ctx context.Context, ready provider.Insta
 		if errors.Is(err, provider.ErrReadinessTimeout) {
 			reason = "readiness_timeout"
 		}
-		if errors.Is(err, provider.ErrExitedBeforeReady) {
-			reason = "runner_exited_before_ready"
-		}
 	}
 	if !s.instances.readinessResult(name, id, reason) {
 		return

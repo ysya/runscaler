@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -40,5 +41,41 @@ func TestListenerBackoffWaitsOutRateLimits(t *testing.T) {
 				t.Errorf("first reconnect waits %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// /healthz can be bound to every interface, and the SDK puts the tenant URL
+// and GitHub's response body in its errors, so the reason it publishes for a
+// disconnected listener carries only a fixed category.
+func TestListenerDisconnectReasonCarriesNoResponseText(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{
+			"HTTP failure",
+			fmt.Errorf("failed to create message session: %w", errors.New(`Post "https://pipelines.example.test/tenant-4f2a/_apis/runtime/runnerscalesets/7/sessions": unexpected status (status="503 Service Unavailable", body="<html>upstream tenant-4f2a unavailable</html>")`)),
+			"listener disconnected: HTTP 503 request failed",
+		},
+		{
+			"rate limit",
+			fmt.Errorf("failed to get message: %w", &scaleset.RateLimitError{StatusCode: 429, Kind: scaleset.RateLimitSecondary, RetryAfter: 90 * time.Second}),
+			"listener disconnected: HTTP 429 rate limited (secondary); retry after 1m30s",
+		},
+		{
+			"timeout",
+			fmt.Errorf(`Get "https://pipelines.example.test/tenant-4f2a/message": %w`, context.DeadlineExceeded),
+			"listener disconnected: timed out: context deadline exceeded",
+		},
+		{
+			"unrecognized failure",
+			errors.New(`read tcp 10.0.0.5:52114->203.0.113.9:443: connection reset; url https://pipelines.example.test/tenant-4f2a`),
+			"listener disconnected: request failed",
+		},
+	} {
+		if got := listenerDisconnectReason(tc.err); got != tc.want {
+			t.Errorf("%s: reason = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

@@ -15,6 +15,12 @@ import (
 
 const DefaultPath = "/tmp/runner.lock"
 
+// refreshInterval is how often a held lock rewrites its file. /tmp is swept
+// for files nobody has touched in days (three on macOS, where tmp_cleaner
+// runs daily), and a lock that only its holder's flock keeps alive would be
+// deleted from under a long-running runner.
+var refreshInterval = time.Hour
+
 var ErrAlreadyRunning = errors.New("another runner is already running")
 
 // sysOps are the system calls Acquire depends on, replaceable in tests.
@@ -131,19 +137,48 @@ func Acquire(path string, info Info) (release func(), err error) {
 		return nil, fmt.Errorf("acquire runner lock %s: %w", path, err)
 	}
 
-	if err := writeInfo(f, info); err != nil {
+	content, err := writeInfo(f, info)
+	if err != nil {
 		_ = unix.Flock(fd, unix.LOCK_UN)
 		return nil, fmt.Errorf("write runner lock %s: %w", path, err)
 	}
 
 	closeOnError = false
+	stop := make(chan struct{})
+	stopped := make(chan struct{})
+	interval := refreshInterval
+	go func() {
+		defer close(stopped)
+		keepFresh(f, content, interval, stop)
+	}()
 	var once sync.Once
 	return func() {
 		once.Do(func() {
+			// Stop refreshing before unlocking: a later write would
+			// replace the next holder's details with this one's.
+			close(stop)
+			<-stopped
 			_ = unix.Flock(fd, unix.LOCK_UN)
 			_ = f.Close()
 		})
 	}, nil
+}
+
+// keepFresh rewrites the holder's details in place every interval until stop
+// closes, which renews the file's modification time. The bytes never change,
+// so a contender reading them during a write still sees them whole. A failed
+// write is retried at the next interval.
+func keepFresh(f *os.File, content []byte, interval time.Duration, stop <-chan struct{}) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			_, _ = f.WriteAt(content, 0)
+		}
+	}
 }
 
 func readInfo(f *os.File) *Info {
@@ -157,15 +192,18 @@ func readInfo(f *os.File) *Info {
 	return &info
 }
 
-func writeInfo(f *os.File, info Info) error {
+// writeInfo replaces the file's content with info and returns what it wrote.
+func writeInfo(f *os.File, info Info) ([]byte, error) {
+	content, err := json.Marshal(info)
+	if err != nil {
+		return nil, err
+	}
+	content = append(content, '\n')
 	if err := f.Truncate(0); err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := f.Seek(0, 0); err != nil {
-		return err
+	if _, err := f.WriteAt(content, 0); err != nil {
+		return nil, err
 	}
-	if err := json.NewEncoder(f).Encode(info); err != nil {
-		return err
-	}
-	return f.Sync()
+	return content, f.Sync()
 }

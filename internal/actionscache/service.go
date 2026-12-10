@@ -37,19 +37,6 @@ type Service struct {
 	failures  chan error
 }
 
-type reportingListener struct {
-	net.Listener
-	onFailure func(error)
-}
-
-func (l reportingListener) Accept() (net.Conn, error) {
-	conn, err := l.Listener.Accept()
-	if err != nil {
-		l.onFailure(err)
-	}
-	return conn, err
-}
-
 func NewService(cfg config.ActionsCacheConfig, logger *slog.Logger) (*Service, error) {
 	if err := cfg.Validate(0); err != nil {
 		return nil, err
@@ -80,7 +67,11 @@ func NewService(cfg config.ActionsCacheConfig, logger *slog.Logger) (*Service, e
 		_ = store.Close()
 		return nil, err
 	}
-	service.server = &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 64 << 10}
+	service.server = &http.Server{
+		Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 64 << 10,
+		// Accept errors that Serve retries are reported nowhere else.
+		ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+	}
 	return service, nil
 }
 
@@ -101,13 +92,9 @@ func (s *Service) Start(ctx context.Context) error {
 	s.wg.Add(2)
 	go func() {
 		defer s.wg.Done()
-		wrapped := reportingListener{Listener: listener, onFailure: func(err error) {
-			if s.ready.Load() {
-				s.reportFailure(err)
-				go func() { _ = s.server.Close() }()
-			}
-		}}
-		if err := s.server.Serve(wrapped); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		// Serve retries Accept errors that pass on their own, such as a
+		// brief shortage of file descriptors, and returns only the rest.
+		if err := s.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			s.reportFailure(err)
 		}
 	}()

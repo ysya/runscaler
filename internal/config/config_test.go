@@ -516,6 +516,18 @@ func TestResolveEnvTokenPrefersRunnerToken(t *testing.T) {
 	}
 }
 
+// RUNNER_TOKEN is only a fallback, as the configuration guide states: a
+// token that is configured stays.
+func TestResolveEnvTokenKeepsAConfiguredToken(t *testing.T) {
+	t.Setenv("RUNNER_TOKEN", "ambient-token")
+
+	ss := &ScaleSetConfig{Token: "configured-token"}
+	ss.resolveEnvToken()
+	if ss.Token != "configured-token" {
+		t.Errorf("Token = %q, want the configured token kept over RUNNER_TOKEN", ss.Token)
+	}
+}
+
 func TestResolveEnvTokenExplicitEnvRef(t *testing.T) {
 	t.Setenv("MY_CUSTOM_TOKEN", "custom")
 	ss := &ScaleSetConfig{Token: "env:MY_CUSTOM_TOKEN"}

@@ -749,7 +749,7 @@ func runScaleSetController(ctx context.Context, deps managerDeps, rt *scaleSetRu
 			slog.Duration("backoff", delay),
 		)
 		if deps.health != nil {
-			deps.health.MarkDisconnected(rt.config.ScaleSetName, listenErr.Error())
+			deps.health.MarkDisconnected(rt.config.ScaleSetName, listenerDisconnectReason(listenErr))
 		}
 		if backoff.Sleep(listenCtx, delay) != nil {
 			return nil
@@ -769,6 +769,13 @@ const (
 )
 
 type listenerBackoff struct{ failures int }
+
+// listenerDisconnectReason is what /healthz and runner status show for a
+// listener that failed with err. /healthz can be reachable from the network,
+// so it gets safeAPIError's category; the full error stays in the log.
+func listenerDisconnectReason(err error) string {
+	return "listener disconnected: " + safeAPIError(err).Error()
+}
 
 // next returns how long to wait before reconnecting a listener that had
 // been connected for connectedFor and then failed with err.

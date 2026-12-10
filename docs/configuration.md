@@ -571,7 +571,7 @@ runner run --url https://github.com/org --name my-runners
 token = "env:GITHUB_TOKEN"  # reads from $GITHUB_TOKEN at startup
 ```
 
-Priority: `--token` flag > `RUNNER_TOKEN` env var > config file value (including `env:` resolution).
+Priority: `--token` flag > config file value (including `env:` resolution) > `RUNNER_TOKEN` env var. `RUNNER_TOKEN` is only a fallback: it is ignored whenever a token is configured.
 
 **Multiple scale sets (mixed Docker + Tart):**
 

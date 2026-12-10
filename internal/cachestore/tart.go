@@ -81,10 +81,11 @@ func (s *tartStore) Path() string {
 // Enabled reports whether the operator left Tart cache cleanup on.
 func (s *tartStore) Enabled() bool { return s.cfg.Enabled }
 
-// Measure runs `du -sb` on the cache subdirectory directly on the host via
-// the injected CommandRunner.
+// Measure runs `du -sk` on the cache subdirectory directly on the host via
+// the injected CommandRunner. The host is macOS, whose du has no GNU `-b`;
+// `-k` reports the disk space the cache occupies in 1024-byte blocks.
 func (s *tartStore) Measure(ctx context.Context) (uint64, error) {
-	out, err := s.runner.Run(ctx, "du", "-sb", filepath.Join(s.Path(), "cache"))
+	out, err := s.runner.Run(ctx, "du", "-sk", filepath.Join(s.Path(), "cache"))
 	if err != nil {
 		return 0, fmt.Errorf("measure tart cache: %w", err)
 	}
@@ -93,7 +94,7 @@ func (s *tartStore) Measure(ctx context.Context) (uint64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("parse tart cache du output: %w", err)
 	}
-	return sizes[0], nil
+	return sizes[0] * 1024, nil
 }
 
 // Reclaim trims the Tart cache by age and/or budget at Tier2 through

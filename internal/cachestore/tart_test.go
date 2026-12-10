@@ -2,10 +2,14 @@ package cachestore
 
 import (
 	"context"
+	"crypto/rand"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/ysya/runscaler/internal/provider"
 )
 
 // fakeCommandRunner implements provider.CommandRunner for tartStore's
@@ -170,6 +174,8 @@ func TestTartStore_Tier2WithoutCriteriaRunsNothing(t *testing.T) {
 	}
 }
 
+// du -sk is the form both macOS and GNU du accept; it reports 1024-byte
+// blocks, so 123456 of them are 126418944 bytes.
 func TestTartStore_Measure(t *testing.T) {
 	runner := &fakeCommandRunner{output: []byte("123456\t/Volumes/FrankData/tart/cache\n")}
 	s := NewTartStore(runner, TartConfig{Enabled: true, Home: "/Volumes/FrankData/tart"})
@@ -178,15 +184,42 @@ func TestTartStore_Measure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Measure() error: %v", err)
 	}
-	if got != 123456 {
-		t.Errorf("Measure() = %d, want 123456", got)
+	if got != 126418944 {
+		t.Errorf("Measure() = %d, want 126418944", got)
 	}
 	if runner.lastName != "du" {
 		t.Errorf("Measure() ran %q, want du", runner.lastName)
 	}
-	wantArgs := []string{"-sb", "/Volumes/FrankData/tart/cache"}
+	wantArgs := []string{"-sk", "/Volumes/FrankData/tart/cache"}
 	if !reflect.DeepEqual(runner.lastArgs, wantArgs) {
 		t.Errorf("Measure() args = %v, want %v", runner.lastArgs, wantArgs)
+	}
+}
+
+// The store runs du on the host, which on a Tart host is macOS's du, not
+// GNU's. This measures a real directory with whatever du the test host has.
+func TestTartStore_MeasureReadsRealDiskUsage(t *testing.T) {
+	home := t.TempDir()
+	cache := filepath.Join(home, "cache")
+	if err := os.Mkdir(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Random bytes, so a compressing filesystem cannot shrink the megabyte.
+	payload := make([]byte, 1<<20)
+	if _, err := rand.Read(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "layer"), payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := NewTartStore(provider.TartCommandRunner(""), TartConfig{Enabled: true, Home: home})
+
+	got, err := s.Measure(context.Background())
+	if err != nil {
+		t.Fatalf("Measure() error: %v", err)
+	}
+	if got < 1<<20 || got >= 2<<20 {
+		t.Errorf("Measure() = %d bytes for a 1 MiB cache, want between 1 and 2 MiB", got)
 	}
 }
 
@@ -202,7 +235,7 @@ func TestTartStore_Measure_UsesDefaultHomeWhenUnset(t *testing.T) {
 	}
 	want := filepath.Join(tmp, ".tart", "cache")
 	if len(runner.lastArgs) != 2 || runner.lastArgs[1] != want {
-		t.Errorf("Measure() args = %v, want [-sb %s]", runner.lastArgs, want)
+		t.Errorf("Measure() args = %v, want [-sk %s]", runner.lastArgs, want)
 	}
 }
 

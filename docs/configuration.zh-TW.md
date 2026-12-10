@@ -360,7 +360,7 @@ runner run --url https://github.com/org --name my-runners
 token = "env:GITHUB_TOKEN"  # reads from $GITHUB_TOKEN at startup
 ```
 
-優先順序：`--token` 旗標 > `RUNNER_TOKEN` 環境變數 > 設定檔值（包含 `env:` 解析）。
+優先順序：`--token` 旗標 > 設定檔值（包含 `env:` 解析）> `RUNNER_TOKEN` 環境變數。`RUNNER_TOKEN` 只是備援：只要設定了權杖就不會使用它。
 
 **多個 runner 規模集（混合使用 Docker + Tart）：**
 

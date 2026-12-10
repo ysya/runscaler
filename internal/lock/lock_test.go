@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -218,5 +219,78 @@ func TestAlreadyRunningErrorDetailNamesTheHolder(t *testing.T) {
 		if !strings.Contains(tc.err.Error(), "("+tc.want+")") {
 			t.Errorf("%s: Error() = %q, want it to carry the detail", tc.name, tc.err.Error())
 		}
+	}
+}
+
+func withRefreshInterval(t *testing.T, interval time.Duration) {
+	t.Helper()
+	saved := refreshInterval
+	refreshInterval = interval
+	t.Cleanup(func() { refreshInterval = saved })
+}
+
+// agedLock backdates path the way a lock left untouched for days looks to a
+// temporary-file cleaner, and returns the timestamp it set.
+func agedLock(t *testing.T, path string) time.Time {
+	t.Helper()
+	stale := time.Now().Add(-96 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	return stale
+}
+
+func lockModTime(t *testing.T, path string) time.Time {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.ModTime()
+}
+
+// macOS deletes /tmp files untouched for three days, and a deleted lock lets
+// a second runner or doctor --fix acquire a fresh one while the first still
+// runs. A held lock must therefore keep looking recently used.
+func TestHeldLockKeepsItsFileRecentlyModified(t *testing.T) {
+	withRefreshInterval(t, 10*time.Millisecond)
+	path := filepath.Join(t.TempDir(), "runner.lock")
+	release, err := Acquire(path, Info{PID: 123, StartedAt: time.Date(2026, 8, 12, 1, 2, 3, 0, time.UTC), ConfigPath: "/etc/runner/config.toml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	stale := agedLock(t, path)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for !lockModTime(t, path).After(stale.Add(time.Hour)) {
+		if time.Now().After(deadline) {
+			t.Fatalf("held lock still looks last modified at %s; a temporary-file cleaner would delete it", lockModTime(t, path))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Refreshing must not disturb what a contender reads about the holder.
+	_, err = Acquire(path, Info{PID: 456})
+	var held *AlreadyRunningError
+	if !errors.As(err, &held) || held.Info == nil || held.Info.PID != 123 || held.Info.ConfigPath != "/etc/runner/config.toml" {
+		t.Fatalf("contender saw %#v (%v), want the holder's PID 123 and config", held, err)
+	}
+}
+
+// Probes and the Tart inspection lock acquire and release many times in one
+// process, so a release that left its refresher behind would pile them up.
+func TestReleaseStopsRefreshing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runner.lock")
+	before := runtime.NumGoroutine()
+	for range 20 {
+		release, err := Acquire(path, Info{PID: 123})
+		if err != nil {
+			t.Fatal(err)
+		}
+		release()
+	}
+	if after := runtime.NumGoroutine(); after > before {
+		t.Fatalf("%d goroutines outlived 20 released locks", after-before)
 	}
 }

@@ -714,25 +714,33 @@ func runScaleSetController(ctx context.Context, deps managerDeps, rt *scaleSetRu
 	}
 	sessionID := fmt.Sprintf("%s-%s", hostname, rt.config.ScaleSetName)
 
-	// Reconnection loop: recreate session + listener on transient failures
-	var reconnect listenerBackoff
-
-	for {
+	// Recreate the session and listener on transient failures.
+	return keepListening(listenCtx, rt.config.ScaleSetName, deps.health, rt.logger, func(onReady func()) error {
 		rt.logger.Info("Listening for jobs",
 			slog.Int("maxRunners", rt.maxRunners),
 			slog.Any("minRunners", rt.config.MinRunners.ConfigValue()),
 		)
+		return listenOnce(listenCtx, scalesetClient, scaleSet.ID, sessionID, rt.maxRunners, s, recorder, rt.logger, onReady)
+	})
+}
 
+// keepListening runs listen until ctx ends, reconnecting after a backoff each
+// time it fails. It publishes the connection state of the scale set called
+// name to status, which may be nil; listen calls onReady once it is connected.
+func keepListening(ctx context.Context, name string, status *health.HealthServer, logger *slog.Logger, listen func(onReady func()) error) error {
+	var reconnect listenerBackoff
+
+	for {
 		listenStart := time.Now()
-		if deps.health != nil {
-			deps.health.MarkDisconnected(rt.config.ScaleSetName, "connecting")
+		if status != nil {
+			status.MarkDisconnected(name, "connecting")
 		}
-		listenErr := listenOnce(listenCtx, scalesetClient, scaleSet.ID, sessionID, rt.maxRunners, s, recorder, rt.logger, func() {
-			if deps.health != nil {
-				deps.health.MarkConnected(rt.config.ScaleSetName)
+		listenErr := listen(func() {
+			if status != nil {
+				status.MarkConnected(name)
 			}
 		})
-		if listenCtx.Err() != nil || errors.Is(listenErr, context.Canceled) {
+		if ctx.Err() != nil || errors.Is(listenErr, context.Canceled) {
 			// Clean exit: the parent context was canceled (SIGTERM/SIGINT or
 			// another scale set encountered a permanent failure).
 			return nil
@@ -744,14 +752,14 @@ func runScaleSetController(ctx context.Context, deps managerDeps, rt *scaleSetRu
 		// A listener that stayed connected for a while failed afresh, so the
 		// ramp starts over and the reconnect is quick.
 		delay := reconnect.next(time.Since(listenStart), listenErr)
-		rt.logger.Warn("Listener disconnected, will reconnect",
+		logger.Warn("Listener disconnected, will reconnect",
 			slog.Any("error", listenErr),
 			slog.Duration("backoff", delay),
 		)
-		if deps.health != nil {
-			deps.health.MarkDisconnected(rt.config.ScaleSetName, listenerDisconnectReason(listenErr))
+		if status != nil {
+			status.MarkDisconnected(name, listenerDisconnectReason(listenErr))
 		}
-		if backoff.Sleep(listenCtx, delay) != nil {
+		if backoff.Sleep(ctx, delay) != nil {
 			return nil
 		}
 	}

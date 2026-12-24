@@ -123,6 +123,12 @@ func Update(ctx context.Context, version string, destPath string) error {
 		tmp.Close()
 		return fmt.Errorf("failed to chmod new binary: %w", err)
 	}
+	// Flush the new binary to disk before it replaces the old one. Without
+	// this, a power loss soon after the rename can leave a truncated binary.
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("failed to sync new binary: %w", err)
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}

@@ -114,7 +114,9 @@ runner 使用私人 Unix socket，並與 daemon 共用網路命名空間，因�
 runner 內的路徑仍固定，讓快取用戶端維持相同的版本鍵。工作完成或取消後，清理程序
 會移除使用 workspace bind 的子容器及該 volume。管理程式異常結束後，重啟時會
 回收未使用的 workspace volume 與 socket 目錄，並保留仍有 Docker 容器掛載的
-volume。此選項需搭配 `dind = true`。
+volume。此選項需搭配 `dind = true`。代理只轉換這些 bind 路徑，其他 Docker API
+請求會原樣轉送到主機 daemon，因此工作仍擁有[安全性與隔離](security.zh-TW.md)所述、
+等同主機 root 的存取權。
 
 當 runner 使用 `docker buildx` 建置映像檔（例如透過 `docker/setup-buildx-action`）時，每次執行都可能留下 BuildKit builder 容器，以及容量達數 GB 的 `buildx_buildkit_*_state` 磁碟區。在持續運作、共用同一個 Docker daemon 的主機上，這些資源會不斷累積，直到磁碟空間耗盡。若 daemon 專供 runner 使用，可設定 `buildx-cleanup = true` 啟用清理；runner 接著會移除建立時間超過 `buildx-cleanup-ttl` 的 builder。若持續保留的 builder 或其他工作負載也共用該 daemon，請勿啟用。
 

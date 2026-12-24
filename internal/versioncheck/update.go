@@ -13,7 +13,21 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
+
+// Size limits for one release download. A release archive is about 10 MiB
+// and its binary about 30 MiB, so these leave room to grow while bounding
+// what an unexpected response can write to disk.
+const (
+	maxChecksumsBytes = 1 << 20
+	maxArchiveBytes   = 256 << 20
+	maxBinaryBytes    = 512 << 20
+)
+
+// downloadTimeout bounds one release download, including reading its body,
+// so a stalled connection cannot hang an update. Tests shorten it.
+var downloadTimeout = 10 * time.Minute
 
 // assetName returns the release archive filename for a given os/arch.
 func assetName(goos, goarch string) string {
@@ -55,13 +69,13 @@ func Update(ctx context.Context, version string, destPath string) error {
 
 	// Download archive
 	archivePath := filepath.Join(tmpDir, archiveName)
-	if err := downloadFile(ctx, archivePath, archiveURL); err != nil {
+	if err := downloadFile(ctx, archivePath, archiveURL, maxArchiveBytes); err != nil {
 		return fmt.Errorf("failed to download %s: %w", archiveURL, err)
 	}
 
 	// Download checksums
 	checksumsPath := filepath.Join(tmpDir, "checksums.txt")
-	if err := downloadFile(ctx, checksumsPath, checksumURL); err != nil {
+	if err := downloadFile(ctx, checksumsPath, checksumURL, maxChecksumsBytes); err != nil {
 		return fmt.Errorf("failed to download checksums: %w", err)
 	}
 
@@ -80,7 +94,7 @@ func Update(ctx context.Context, version string, destPath string) error {
 
 	// Extract binary from archive
 	binaryPath := filepath.Join(tmpDir, "runner")
-	if err := extractBinary(archivePath, "runner", binaryPath); err != nil {
+	if err := extractBinary(archivePath, "runner", binaryPath, maxBinaryBytes); err != nil {
 		return fmt.Errorf("failed to extract binary: %w", err)
 	}
 
@@ -120,13 +134,16 @@ func Update(ctx context.Context, version string, destPath string) error {
 	return nil
 }
 
-func downloadFile(ctx context.Context, dest, url string) error {
+// downloadFile saves url to dest. It fails if the body is larger than
+// maxBytes or the download takes longer than downloadTimeout.
+func downloadFile(ctx context.Context, dest, url string, maxBytes int64) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{Timeout: downloadTimeout}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -136,14 +153,26 @@ func downloadFile(ctx context.Context, dest, url string) error {
 		return fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
 	}
 
+	return writeLimited(dest, resp.Body, maxBytes)
+}
+
+// writeLimited creates dest from src. It fails if src holds more than
+// maxBytes, or if the file cannot be written and closed cleanly.
+func writeLimited(dest string, src io.Reader, maxBytes int64) error {
 	f, err := os.Create(dest)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-
-	_, err = io.Copy(f, resp.Body)
-	return err
+	n, err := io.Copy(f, io.LimitReader(src, maxBytes+1))
+	if err != nil {
+		f.Close()
+		return err
+	}
+	if n > maxBytes {
+		f.Close()
+		return fmt.Errorf("%s is larger than the %d byte limit", filepath.Base(dest), maxBytes)
+	}
+	return f.Close()
 }
 
 func expectedChecksum(checksumsPath, archiveName string) (string, error) {
@@ -174,7 +203,9 @@ func sha256File(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func extractBinary(archivePath, binaryName, destPath string) error {
+// extractBinary writes the regular file named binaryName in the archive to
+// destPath. It fails if that file is larger than maxBytes.
+func extractBinary(archivePath, binaryName, destPath string, maxBytes int64) error {
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return err
@@ -203,13 +234,7 @@ func extractBinary(archivePath, binaryName, destPath string) error {
 			continue
 		}
 
-		out, err := os.Create(destPath)
-		if err != nil {
-			return err
-		}
-		_, copyErr := io.Copy(out, tr)
-		out.Close()
-		return copyErr
+		return writeLimited(destPath, tr, maxBytes)
 	}
 	return fmt.Errorf("binary %q not found in archive", binaryName)
 }

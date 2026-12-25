@@ -144,6 +144,9 @@ cache clients. Runner cleanup removes workspace-bound child containers and the
 volume after the job completes or is cancelled. After a manager crash, startup
 reclaims unused workspace volumes and socket directories while retaining any
 volume still mounted by a Docker container. This option requires `dind = true`.
+The proxy only translates those bind paths: it passes every other Docker API
+request to the host daemon unchanged, so jobs keep the root-equivalent access
+described in [Security & Isolation](security.md).
 
 When runners build images with `docker buildx` (e.g. via
 `docker/setup-buildx-action`), each run can leave behind a BuildKit builder

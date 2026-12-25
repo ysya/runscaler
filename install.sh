@@ -87,7 +87,9 @@ download "${RUNNER_INSTALL_TEMP}/checksums.txt" "${BASE_URL}/checksums.txt"
 
 # Verify checksum
 cd "$RUNNER_INSTALL_TEMP"
-EXPECTED=$(grep "${ARCHIVE}" checksums.txt | awk '{print $1}')
+# Match the file name exactly: a pattern match would also accept the checksum
+# of any other file whose name contains the archive name.
+EXPECTED=$(awk -v name="${ARCHIVE}" '$2 == name { print $1 }' checksums.txt)
 [ -n "$EXPECTED" ] || fail "Checksum not found for ${ARCHIVE}"
 
 if command -v sha256sum >/dev/null 2>&1; then

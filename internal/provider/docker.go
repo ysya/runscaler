@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,6 +55,7 @@ type DockerProvider struct {
 	sharedVolume          string            // container path of the shared volume ("" = disabled)
 	sharedVolumeName      string            // named volume backing the shared-volume mount
 	network               string            // pre-existing network to attach containers to ("" = default bridge)
+	env                   []string          // operator-supplied NAME=value variables for runner containers
 	memoryBytes           int64             // container memory limit in bytes (0 = unlimited)
 	nanoCPUs              int64             // container CPU limit in nanoseconds (0 = unlimited)
 	pidsLimit             int64             // container pids limit (0 = unlimited)
@@ -88,6 +90,7 @@ func NewDockerProviderWithCoordinator(ss config.ScaleSetConfig, client DockerAPI
 		sharedVolume:     ss.Docker.SharedVolume,
 		sharedVolumeName: ss.SharedVolumeName(),
 		network:          ss.Docker.Network,
+		env:              ss.Docker.Env,
 		memoryBytes:      int64(ss.Docker.Memory) * 1024 * 1024, // MB → bytes
 		nanoCPUs:         int64(ss.Docker.CPU) * 1_000_000_000,  // cores → nanoseconds
 		pidsLimit:        ss.Docker.PidsLimit,
@@ -393,9 +396,7 @@ func runnerCmd(volumeTargets []string, localActionsCache bool) []string {
 
 // buildContainerEnv returns the environment variables for a runner container.
 func (p *DockerProvider) buildContainerEnv(jitConfig string) []string {
-	env := []string{
-		fmt.Sprintf("ACTIONS_RUNNER_INPUT_JITCONFIG=%s", jitConfig),
-	}
+	env := append(slices.Clone(p.env), fmt.Sprintf("ACTIONS_RUNNER_INPUT_JITCONFIG=%s", jitConfig))
 	if p.sharedVolume != "" {
 		env = append(env, fmt.Sprintf("SHARED_DIR=%s", p.sharedVolume))
 	}

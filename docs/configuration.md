@@ -369,6 +369,22 @@ gh api repos/<owner>/<repo>/actions/runners/deprecations/<version>   # runtime_d
 The org-level endpoint (`orgs/<org>/actions/runners/deprecations/<version>`)
 needs the `admin:org` scope.
 
+## Runner environment variables
+
+`env` adds `NAME=value` variables to runner containers, for example proxy
+settings or an endpoint that a custom runner image reads:
+
+```toml
+[docker]
+env = ["HTTPS_PROXY=http://proxy.internal:3128", "NO_PROXY=localhost"]
+```
+
+A list in `[scaleset.docker]` replaces the one in `[docker]`. Runner rejects
+the variables it sets itself: `ACTIONS_RUNNER_INPUT_JITCONFIG`, `DOCKER_HOST`
+and `SHARED_DIR`, and `CUSTOM_ACTIONS_RESULTS_URL` while a local Actions cache
+is configured. Every job, and anyone with access to the Docker daemon, can read
+these values, so do not put secrets in them.
+
 ## Leaked runner registration sweep (opt-in)
 
 When a provider fails after a successful JIT response, runscaler retains the

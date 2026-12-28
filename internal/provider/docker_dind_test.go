@@ -116,6 +116,27 @@ func TestDinDPreservesNativeActionsCacheGuard(t *testing.T) {
 	}
 }
 
+func TestDinDPassesConfiguredEnvOnlyToRunner(t *testing.T) {
+	m := newDinDFake()
+	p := NewDockerProvider(config.ScaleSetConfig{RunnerImage: "runner:test", Docker: config.DockerConfig{DaemonMode: "dind", Env: []string{"HTTPS_PROXY=http://proxy:3128"}}}, m, slog.New(slog.DiscardHandler))
+	id, err := p.StartInstance(context.Background(), "configured-env", "jit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.objects) < 2 {
+		t.Fatalf("created %d containers, want the runner and its daemon", len(m.objects))
+	}
+	for containerID, o := range m.objects {
+		got := slices.Contains(o.Config.Env, "HTTPS_PROXY=http://proxy:3128")
+		if want := containerID == id; got != want {
+			t.Errorf("container %s has configured env = %t, want %t", o.Name, got, want)
+		}
+	}
+	if err := p.RemoveInstance(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func newDinDFake() *dinDFake {
 	return &dinDFake{pullAuth: map[string]string{}, mockDocker: &mockDocker{imagePresent: true}, objects: map[string]dockerclient.ContainerCreateOptions{}, stores: map[string]volume.Volume{}, stopped: map[string]bool{}, exits: map[string]chan struct{}{}}
 }

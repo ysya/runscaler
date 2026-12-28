@@ -231,6 +231,21 @@ gh api repos/<owner>/<repo>/actions/runners/deprecations/<version>   # runtime_d
 
 <a id="github-app-authentication"></a>
 
+## Runner 環境變數
+
+`env` 會在 runner 容器中加入 `NAME=value` 變數，例如 proxy 設定，或自訂 runner
+映像檔會讀取的端點：
+
+```toml
+[docker]
+env = ["HTTPS_PROXY=http://proxy.internal:3128", "NO_PROXY=localhost"]
+```
+
+`[scaleset.docker]` 中的清單會取代 `[docker]` 的清單。Runner 會拒絕由它自行設定的
+變數：`ACTIONS_RUNNER_INPUT_JITCONFIG`、`DOCKER_HOST` 與 `SHARED_DIR`；設定了主機本機
+Actions 快取時，也會拒絕 `CUSTOM_ACTIONS_RESULTS_URL`。所有 job 以及能存取 Docker
+daemon 的人都能讀取這些值，請勿放入機密。
+
 ## 主機本機 Actions 快取（opt-in）
 
 使用內建 Go 接收器時，在 `[scaleset.docker]` 設定 `native-actions-cache = true`；

@@ -131,6 +131,10 @@ type DockerConfig struct {
 	// NativeActionsCache uses the manager's advertised native receiver URL.
 	NativeActionsCache bool `mapstructure:"native-actions-cache"`
 
+	// Env adds NAME=value variables to runner containers. It is a list because
+	// Viper lowercases table keys.
+	Env []string `mapstructure:"env"`
+
 	// Network is the name of a pre-existing Docker network to attach runner
 	// containers to ("" = the daemon's default bridge). Lets operators isolate
 	// runners from the rest of the host network, e.g.
@@ -444,6 +448,9 @@ func (ss *ScaleSetConfig) ValidationErrors() []error {
 	switch ss.Provider {
 	case DefaultProvider:
 		if err := validateActionsCacheURL(ss.Docker.ActionsCacheURL); err != nil {
+			add(err)
+		}
+		for _, err := range ss.Docker.envErrors() {
 			add(err)
 		}
 		if root := ss.Docker.WorkspaceRoot; root != "" {

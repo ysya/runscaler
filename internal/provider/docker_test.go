@@ -627,3 +627,29 @@ func TestDockerProvider_StartInstance_WithoutResourceLimits(t *testing.T) {
 func (m *mockDocker) ContainerInspect(_ context.Context, _ string, _ dockerclient.ContainerInspectOptions) (dockerclient.ContainerInspectResult, error) {
 	return dockerclient.ContainerInspectResult{Container: container.InspectResponse{State: &container.State{Running: true}, Config: &container.Config{}}}, nil
 }
+
+func TestBuildContainerEnvAddsConfiguredVariables(t *testing.T) {
+	configured := []string{"HTTPS_PROXY=http://proxy:3128"}
+	p, _ := newTestDockerProvider("", true)
+	p.env = configured
+
+	got := p.buildContainerEnv("jit")
+	want := []string{"HTTPS_PROXY=http://proxy:3128", "ACTIONS_RUNNER_INPUT_JITCONFIG=jit"}
+	if !slices.Equal(got, want) {
+		t.Errorf("env = %q, want %q", got, want)
+	}
+	if len(p.env) != 1 {
+		t.Errorf("configured env changed to %q", p.env)
+	}
+}
+
+func TestDockerProvider_StartInstance_PassesConfiguredEnv(t *testing.T) {
+	p, md := newConfigDockerProvider(config.DockerConfig{Env: []string{"HTTPS_PROXY=http://proxy:3128"}})
+	if _, err := p.StartInstance(context.Background(), "runner", "jit"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"HTTPS_PROXY=http://proxy:3128", "ACTIONS_RUNNER_INPUT_JITCONFIG=jit"}
+	if got := md.createCalls[0].config.Env; !slices.Equal(got, want) {
+		t.Errorf("container env = %q, want %q", got, want)
+	}
+}

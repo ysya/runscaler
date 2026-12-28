@@ -107,6 +107,7 @@ dind = true
 # cpu = 0        # cores, 0 = unlimited (e.g. 4)
 # platform = ""  # force the container platform, e.g. "linux/amd64" on an arm64 host; "" = daemon default
 # pids-limit = 0 # max pids (processes + threads) per container; 0 = unlimited (e.g. 4096 to stop fork bombs)
+# env = ["HTTPS_PROXY=http://proxy.internal:3128"]   # extra NAME=value variables for runner containers
 # network = ""   # pre-existing docker network to attach runners to; "" = default bridge (e.g. one created with icc disabled)
 # shared-volume-max-age = "168h"           # delete shared-volume files older than this; unset = never reclaimed
 # shared-volume-cleanup-interval = "6h"    # how often to run the cleanup sweep

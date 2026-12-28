@@ -385,6 +385,10 @@ and `SHARED_DIR`, and `CUSTOM_ACTIONS_RESULTS_URL` while a local Actions cache
 is configured. Every job, and anyone with access to the Docker daemon, can read
 these values, so do not put secrets in them.
 
+These variables reach only the runner container. With `daemon-mode = "dind"`,
+proxy settings here do not configure the private Docker daemon, so they do not
+apply to its image pulls.
+
 ## Leaked runner registration sweep (opt-in)
 
 When a provider fails after a successful JIT response, runscaler retains the

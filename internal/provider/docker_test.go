@@ -642,3 +642,14 @@ func TestBuildContainerEnvAddsConfiguredVariables(t *testing.T) {
 		t.Errorf("configured env changed to %q", p.env)
 	}
 }
+
+func TestDockerProvider_StartInstance_PassesConfiguredEnv(t *testing.T) {
+	p, md := newConfigDockerProvider(config.DockerConfig{Env: []string{"HTTPS_PROXY=http://proxy:3128"}})
+	if _, err := p.StartInstance(context.Background(), "runner", "jit"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"HTTPS_PROXY=http://proxy:3128", "ACTIONS_RUNNER_INPUT_JITCONFIG=jit"}
+	if got := md.createCalls[0].config.Env; !slices.Equal(got, want) {
+		t.Errorf("container env = %q, want %q", got, want)
+	}
+}

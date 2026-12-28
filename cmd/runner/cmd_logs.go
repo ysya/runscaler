@@ -1,3 +1,5 @@
+//go:build !windows
+
 package main
 
 import (
@@ -29,6 +31,7 @@ inspect service-manager events such as crash loops or OOM kills.`,
 func init() {
 	logsCmd.Flags().BoolP("follow", "f", false, "Follow log output and reopen after rotation")
 	logsCmd.Flags().IntP("lines", "n", 100, "Number of lines to show")
+	addInstallationFlags(logsCmd)
 	cmd.AddCommand(logsCmd)
 }
 

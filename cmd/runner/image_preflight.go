@@ -92,6 +92,13 @@ func prepareRunnerImages(ctx context.Context, scaleSets []config.ScaleSetConfig,
 }
 
 func pullDockerRunnerImage(ctx context.Context, ss config.ScaleSetConfig, clients map[string]*dockerclient.Client, out io.Writer, logger *slog.Logger) error {
+	if ss.Docker.Isolation == config.HyperVIsolation {
+		_, err := provider.InspectHyperVImage(ctx, clients[ss.Docker.Socket], ss.RunnerImage)
+		if err == nil {
+			logger.Info("Using local Windows runner image", slog.String("image", ss.RunnerImage))
+		}
+		return err
+	}
 	logger.Info("Pulling runner image", slog.String("image", ss.RunnerImage), slog.String("platform", ss.Docker.Platform))
 	pullCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()

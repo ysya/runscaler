@@ -23,6 +23,7 @@ runner 映像檔與快取格式；修訂版本則以維持相容性為目標。�
 ## 何時選擇 Runscaler
 
 - 你有 Docker 主機，希望依 GitHub Actions 工作需求自動建立用完即移除的 runner，並且不需要維運 Kubernetes。
+- 若要在 Windows x64 主機上測試 Windows 工作，可試用 [Hyper-V 隔離容器預覽版](images/actions-runner-windows/README.zh-TW.md)。
 - 你有 Apple Silicon Mac，希望透過 Tart 為工作建立全新的 macOS 或 arm64 Linux VM。
 - 你希望每台主機透過一個 Go 執行檔、TOML 設定與 CLI 診斷管理多個規模集。
 

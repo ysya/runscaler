@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	dockerclient "github.com/moby/moby/client"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 
 	"github.com/ysya/runscaler/internal/actionscache"
@@ -29,9 +31,7 @@ import (
 	"github.com/ysya/runscaler/internal/capacity"
 	"github.com/ysya/runscaler/internal/config"
 	"github.com/ysya/runscaler/internal/controller"
-	"github.com/ysya/runscaler/internal/diagnostics"
 	"github.com/ysya/runscaler/internal/health"
-	"github.com/ysya/runscaler/internal/layout"
 	runnerlock "github.com/ysya/runscaler/internal/lock"
 	"github.com/ysya/runscaler/internal/metrics"
 	"github.com/ysya/runscaler/internal/provider"
@@ -71,6 +71,7 @@ func init() {
 	flags.Int("docker-memory", 0, "Memory limit in MB for each Docker runner container (0 = unlimited)")
 	flags.Int("docker-cpu", 0, "CPU cores for each Docker runner container (0 = unlimited)")
 	flags.String("docker-platform", "", "Force container platform (e.g. linux/amd64)")
+	flags.String("docker-isolation", "", "Windows container isolation (hyperv)")
 
 	// Tart provider
 	flags.String("tart-runner-dir", "", "Runner binary path inside VM")
@@ -122,6 +123,7 @@ func init() {
 	viper.BindPFlag("docker.memory", flags.Lookup("docker-memory"))
 	viper.BindPFlag("docker.cpu", flags.Lookup("docker-cpu"))
 	viper.BindPFlag("docker.platform", flags.Lookup("docker-platform"))
+	viper.BindPFlag("docker.isolation", flags.Lookup("docker-isolation"))
 	viper.BindPFlag("tart.runner-dir", flags.Lookup("tart-runner-dir"))
 	viper.BindPFlag("tart.cpu", flags.Lookup("tart-cpu"))
 	viper.BindPFlag("tart.memory", flags.Lookup("tart-memory"))
@@ -132,7 +134,23 @@ func init() {
 	viper.BindPFlag("tart.clone-min-free-gb", flags.Lookup("tart-clone-min-free-gb"))
 
 	// Register subcommands
-	cmd.AddCommand(validateCmd, statusCmd, doctorCmd, versionCmd, serviceCmd, cacheCmd, runCommand)
+	cmd.AddCommand(validateCmd, statusCmd, versionCmd, runCommand)
+	if runtime.GOOS != "windows" {
+		cmd.AddCommand(doctorCmd, serviceCmd, cacheCmd)
+	} else {
+		flags.VisitAll(func(flag *pflag.Flag) {
+			if strings.HasPrefix(flag.Name, "tart-") || strings.HasPrefix(flag.Name, "dind") ||
+				flag.Name == "docker-socket" || flag.Name == "shared-volume" {
+				flag.Hidden = true
+			}
+		})
+		flags.Lookup("docker-platform").Usage = "Windows container platform (windows/amd64)"
+		flags.Lookup("docker-daemon-mode").Usage = "Docker daemon access (none)"
+		flags.Lookup("provider").Usage = "Instance provider (docker)"
+		cmd.Long = "Run ephemeral GitHub Actions runners in Hyper-V isolated Windows containers (x64 preview)."
+		cmd.Example = "  runner validate --preflight --config config.toml\n  runner run --config config.toml"
+		runCommand.Example = "  runner run --config config.toml"
+	}
 }
 
 func main() {
@@ -292,30 +310,21 @@ func runManager(ctx context.Context, cfg config.Config, drain <-chan struct{}) e
 	if err := cfg.ValidateGlobal(); err != nil {
 		return fmt.Errorf("invalid global configuration: %w", err)
 	}
-	id := layout.CurrentIdentity()
-	logFile, openedLog, logWarnings := openRunLog(id, resolveLogFile(cfg, id))
-	for _, w := range logWarnings {
-		fmt.Fprintln(os.Stderr, "Warning: "+w)
-	}
+	logFile, openedLog := openManagerLog(cfg)
 	if logFile != nil {
 		defer func() { _ = logFile.Close() }()
 	}
 	console := logConsole(stdoutIsDevNull(), logFile != nil)
-	logger := config.NewLoggerWithWriter(cfg.LogLevel, cfg.LogFormat, console, logWriter(logFile))
-	var diagnosticStore *diagnostics.Store
-	if cfg.Diagnostics.IsEnabled() {
-		if dir, err := diagnosticDirectory(id, openedLog); err == nil {
-			diagnosticStore = diagnostics.NewStore(dir, cfg.Diagnostics.CaptureLogs)
-		} else {
-			logger.Warn("Failure diagnostics unavailable: cannot resolve log directory")
-		}
-	}
+	logger := config.NewLoggerWithWriter(cfg.LogLevel, cfg.LogFormat, console, logFile)
+	diagnosticStore := openDiagnostics(cfg, openedLog, logger)
 
 	// Unknown config keys are warnings at startup and errors in runner validate.
 	for _, w := range cfg.Warnings {
 		logger.Warn(w)
 	}
-	warnOutdatedService(logger, cfg.EffectiveDrainTimeout())
+	if runtime.GOOS != "windows" {
+		warnOutdatedService(logger, cfg.EffectiveDrainTimeout())
+	}
 
 	scaleSets := cfg.ResolveScaleSets()
 	if err := checkScaleSets(cfg, scaleSets); err != nil {
@@ -346,16 +355,16 @@ func runManager(ctx context.Context, cfg config.Config, drain <-chan struct{}) e
 			if ss.IsTart() || dockerClients[ss.Docker.Socket] != nil {
 				continue
 			}
-			client, err := dockerclient.New(
-				dockerclient.FromEnv,
-				dockerclient.WithHost("unix://"+ss.Docker.Socket),
-			)
+			client, err := newDockerClient(ss.Docker.Socket)
 			if err != nil {
 				return fmt.Errorf("failed to create Docker client for %s: %w", ss.Docker.Socket, err)
 			}
 			ping, err := client.Ping(ctx, dockerclient.PingOptions{NegotiateAPIVersion: true})
 			if err != nil {
 				_ = client.Close()
+				if runtime.GOOS == "windows" {
+					return fmt.Errorf("cannot connect to the local Docker engine at %s, check Windows containers mode and named pipe access: %w", ss.Docker.Socket, err)
+				}
 				return fmt.Errorf("cannot connect to Docker at %s: %w\n\n"+
 					"  Possible fixes:\n"+
 					"  1. Ensure Docker is running\n"+
@@ -364,7 +373,7 @@ func runManager(ctx context.Context, cfg config.Config, drain <-chan struct{}) e
 					"  4. Or check the docker socket path in your config",
 					ss.Docker.Socket, err)
 			}
-			if err := requireDockerAPIVersion(ping.APIVersion, client.ClientVersion()); err != nil {
+			if err := checkDockerEngine(ping, client.ClientVersion(), runtime.GOOS); err != nil {
 				_ = client.Close()
 				return fmt.Errorf("docker at %s: %w", ss.Docker.Socket, err)
 			}
@@ -402,7 +411,15 @@ func runManager(ctx context.Context, cfg config.Config, drain <-chan struct{}) e
 				workspaceRoots = append(workspaceRoots, ss.Docker.WorkspaceRoot)
 			}
 		}
-		reconcileOrphans(ctx, dockerClients, tartHomes, logger, workspaceRoots...)
+		if runtime.GOOS == "windows" {
+			for _, client := range dockerClients {
+				if err := provider.ReconcileHyperVRunners(ctx, client); err != nil {
+					return fmt.Errorf("clean up Hyper-V runners: %w", err)
+				}
+			}
+		} else {
+			reconcileOrphans(ctx, dockerClients, tartHomes, logger, workspaceRoots...)
+		}
 
 	}
 
@@ -502,6 +519,9 @@ func runManager(ctx context.Context, cfg config.Config, drain <-chan struct{}) e
 	dockerSets := groupDockerScaleSets(scaleSets)
 	storesBySocket := make(map[string]dockerSocketStores, len(dockerSets))
 	for socket, sets := range dockerSets {
+		if sets[0].Docker.Isolation == config.HyperVIsolation {
+			continue
+		}
 		storesBySocket[socket] = dockerCacheStoresForSocket(sets, dockerClients[socket], logger)
 	}
 	tartTargets := tartCacheStores(scaleSets, logger)
@@ -548,16 +568,18 @@ func runManager(ctx context.Context, cfg config.Config, drain <-chan struct{}) e
 		slog.Int("concurrent", capacityLimit),
 	)
 
-	// Non-blocking version check at startup
-	go func() {
-		release, err := versioncheck.Latest(ctx)
-		if err != nil {
-			return
-		}
-		if versioncheck.IsNewer(version, release.TagName) {
-			logAvailableUpdate(logger, version, release.TagName)
-		}
-	}()
+	// The Windows preview is distributed independently of Unix releases.
+	if runtime.GOOS != "windows" {
+		go func() {
+			release, err := versioncheck.Latest(ctx)
+			if err != nil {
+				return
+			}
+			if versioncheck.IsNewer(version, release.TagName) {
+				logAvailableUpdate(logger, version, release.TagName)
+			}
+		}()
+	}
 
 	// Run each scale set in its own goroutine
 	var wg sync.WaitGroup
@@ -574,7 +596,7 @@ func runManager(ctx context.Context, cfg config.Config, drain <-chan struct{}) e
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			rt.logger = config.NewScaleSetLoggerWithWriter(cfg.LogLevel, cfg.LogFormat, rt.config.ScaleSetName, rt.index, console, logWriter(logFile))
+			rt.logger = config.NewScaleSetLoggerWithWriter(cfg.LogLevel, cfg.LogFormat, rt.config.ScaleSetName, rt.index, console, logFile)
 			if err := runScaleSetController(runCtx, deps, rt); err != nil {
 				errs <- fmt.Errorf("scaleset %q: %w", rt.config.ScaleSetName, err)
 				cancelRun()
@@ -871,6 +893,9 @@ func checkScaleSets(cfg config.Config, scaleSets []config.ScaleSetConfig) error 
 func scaleSetProblems(cfg config.Config, scaleSets []config.ScaleSetConfig) []error {
 	var problems []error
 	for i := range scaleSets {
+		if err := scaleSets[i].ValidateHost(runtime.GOOS, runtime.GOARCH); err != nil {
+			problems = append(problems, fmt.Errorf("scaleset[%d] %q: %w", i, scaleSets[i].ScaleSetName, err))
+		}
 		for _, err := range scaleSets[i].ValidationErrors() {
 			problems = append(problems, fmt.Errorf("scaleset[%d] %q: %w", i, scaleSets[i].ScaleSetName, err))
 		}

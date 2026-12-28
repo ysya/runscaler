@@ -158,7 +158,10 @@ func targetFromArgs(scope serviceScope, binary string, args []string) (*installa
 var discoverInstallations = readInstalledTargets
 
 func init() {
-	for _, c := range []*cobra.Command{serviceInstallCmd, serviceUninstallCmd, serviceStartCmd, serviceStopCmd, serviceRestartCmd, serviceStatusCmd, serviceLogsCmd, statusCmd, logsCmd, updateCmd, doctorCmd} {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	for _, c := range []*cobra.Command{serviceInstallCmd, serviceUninstallCmd, serviceStartCmd, serviceStopCmd, serviceRestartCmd, serviceStatusCmd, serviceLogsCmd, statusCmd, updateCmd, doctorCmd} {
 		addInstallationFlags(c)
 	}
 }
@@ -334,6 +337,9 @@ func commandInstallation(c *cobra.Command) (*installationTarget, error) {
 }
 
 func readInstalledTargets(ctx context.Context) []installationCandidate {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	// The user-scope paths live under HOME; without one that scope cannot
 	// be verified.
 	if _, err := os.UserHomeDir(); err != nil {

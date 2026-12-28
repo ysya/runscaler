@@ -1,3 +1,5 @@
+//go:build !windows
+
 package main
 
 import (
@@ -5,16 +7,18 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 
 	"github.com/ysya/runscaler/internal/config"
+	"github.com/ysya/runscaler/internal/diagnostics"
 	"github.com/ysya/runscaler/internal/layout"
 )
 
 // logWriter keeps a nil *LogFileWriter from becoming a non-nil io.Writer,
 // which made every log line panic when file logging was off.
-func logWriter(f *config.LogFileWriter) io.Writer {
+func logWriter(f *config.LogFileWriter) io.WriteCloser {
 	if f == nil {
 		return nil
 	}
@@ -146,22 +150,23 @@ func diagnosticDirectory(id layout.Identity, openedLog string) (string, error) {
 	return filepath.Join(parent, "diagnostics"), nil
 }
 
-// stdoutIsDevNull reports whether stdout is discarded, as generated launchd
-// agents set it.
-func stdoutIsDevNull() bool {
-	out, err := os.Stdout.Stat()
-	if err != nil {
-		return false
+func openManagerLog(cfg config.Config) (io.WriteCloser, string) {
+	id := layout.CurrentIdentity()
+	logFile, openedLog, logWarnings := openRunLog(id, resolveLogFile(cfg, id))
+	for _, w := range logWarnings {
+		fmt.Fprintln(os.Stderr, "Warning: "+w)
 	}
-	null, err := os.Stat(os.DevNull)
-	return err == nil && os.SameFile(out, null)
+	return logWriter(logFile), openedLog
 }
 
-// logConsole keeps log lines visible when stdout is discarded and no log
-// file is open, by sending them to stderr instead.
-func logConsole(stdoutDiscarded, fileOpen bool) *os.File {
-	if stdoutDiscarded && !fileOpen {
-		return os.Stderr
+func openDiagnostics(cfg config.Config, openedLog string, logger *slog.Logger) *diagnostics.Store {
+	if !cfg.Diagnostics.IsEnabled() {
+		return nil
 	}
-	return os.Stdout
+	dir, err := diagnosticDirectory(layout.CurrentIdentity(), openedLog)
+	if err != nil {
+		logger.Warn("Failure diagnostics unavailable: cannot resolve log directory")
+		return nil
+	}
+	return diagnostics.NewStore(dir, cfg.Diagnostics.CaptureLogs)
 }

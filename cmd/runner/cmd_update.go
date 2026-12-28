@@ -46,7 +46,9 @@ func init() {
 	updateCmd.Flags().Bool("check", false, "Check for updates without installing")
 	updateCmd.Flags().String("binary-path", "", "Update only this explicit binary, without selecting or restarting a service")
 	updateCmd.Flags().Bool("restart", false, "Validate the config with the new binary, then restart the selected service")
-	cmd.AddCommand(updateCmd)
+	if runtime.GOOS != "windows" {
+		cmd.AddCommand(updateCmd)
+	}
 }
 
 func runUpdate(cmd *cobra.Command, _ []string) error {

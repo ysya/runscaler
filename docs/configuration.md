@@ -31,6 +31,8 @@ depending on organization policy.
 
 ## Config File (TOML)
 
+For the [Windows x64 preview](../images/actions-runner-windows/README.md), use the bundled configuration. It requires Hyper-V isolation, a local Windows image and no Docker daemon access for jobs. The Docker socket, cleanup and logging defaults below describe Linux and macOS.
+
 **Docker provider (default):**
 
 ```toml
@@ -648,6 +650,8 @@ cpu = 4
 | `--labels`          | `labels`             | `<name>`                                | Runner labels (comma-separated)                   |
 | `--runner-group`    | `runner-group`       | `default`                               | Runner group name                                 |
 | `--runner-image`    | `runner-image`       | `ghcr.io/actions/actions-runner:latest` | Runner image (Docker image or Tart VM image)      |
+| `--docker-platform` | `[docker] platform` | unset | Container platform. Use `windows/amd64` for Windows |
+| `--docker-isolation` | `[docker] isolation` | unset | The Windows preview requires `hyperv` |
 | `--docker-socket`   | `[docker] socket`    | `/var/run/docker.sock`                  | Docker socket path (Docker provider)               |
 | `--dind`            | `[docker] dind`      | `true`                                  | Mount Docker socket into runners (Docker provider) |
 | `--docker-daemon-mode` | `[docker] daemon-mode` | `""` (legacy fallback) | `host`, `dind`, or `none`; nonempty mode overrides `--dind` |

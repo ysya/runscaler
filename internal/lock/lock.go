@@ -1,5 +1,5 @@
-// Package lock provides the machine-wide process lock shared by runner run
-// and destructive maintenance commands.
+//go:build !windows
+
 package lock
 
 import (
@@ -20,8 +20,6 @@ const DefaultPath = "/tmp/runner.lock"
 // runs daily), and a lock that only its holder's flock keeps alive would be
 // deleted from under a long-running runner.
 var refreshInterval = time.Hour
-
-var ErrAlreadyRunning = errors.New("another runner is already running")
 
 // sysOps are the system calls Acquire depends on, replaceable in tests.
 type sysOps struct {
@@ -51,43 +49,6 @@ func openLockFile(path string) (int, error) {
 	}
 	return -1, fmt.Errorf("%s was repeatedly created and removed while opening it", path)
 }
-
-// Info is diagnostic metadata stored in the lock file. The kernel flock is
-// the only source of truth; this content may be stale or malformed.
-type Info struct {
-	PID        int       `json:"pid"`
-	StartedAt  time.Time `json:"started_at"`
-	ConfigPath string    `json:"config_path,omitempty"`
-}
-
-// AlreadyRunningError includes best-effort information about the process that
-// currently holds the lock.
-type AlreadyRunningError struct {
-	Path string
-	Info *Info
-}
-
-func (e *AlreadyRunningError) Error() string {
-	if e.Info == nil {
-		return fmt.Sprintf("%s (%s)", ErrAlreadyRunning, e.Detail())
-	}
-	return fmt.Sprintf("%s on this host (%s)", ErrAlreadyRunning, e.Detail())
-}
-
-// Detail names the lock's holder: its PID, start time and config when the
-// lock file records them, else the held lock's path.
-func (e *AlreadyRunningError) Detail() string {
-	if e.Info == nil {
-		return fmt.Sprintf("lock %s is held", e.Path)
-	}
-	detail := fmt.Sprintf("PID %d, started %s", e.Info.PID, e.Info.StartedAt.Format(time.DateTime))
-	if e.Info.ConfigPath != "" {
-		detail += ", config " + e.Info.ConfigPath
-	}
-	return detail
-}
-
-func (e *AlreadyRunningError) Unwrap() error { return ErrAlreadyRunning }
 
 // Acquire obtains a non-blocking exclusive flock. The file is opened with
 // O_NOFOLLOW and verified as regular so a privileged service cannot be tricked

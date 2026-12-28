@@ -33,18 +33,11 @@ func TestServiceInstallCommandCarriesEveryInstallInput(t *testing.T) {
 }
 
 func TestInstallationFlagsAreRegisteredOnceWithAutoScope(t *testing.T) {
-	for _, c := range []*cobra.Command{serviceInstallCmd, serviceUninstallCmd, serviceStartCmd, serviceStopCmd, serviceRestartCmd, serviceStatusCmd, serviceLogsCmd, statusCmd, logsCmd, updateCmd, doctorCmd} {
-		scope := c.Flags().Lookup("scope")
-		user := c.Flags().Lookup("user")
-		if scope == nil || user == nil {
-			t.Fatalf("%s lacks the installation flags", c.CommandPath())
-		}
-		if scope.DefValue != "auto" || user.DefValue != "false" {
-			t.Errorf("%s defaults: scope=%q user=%q; want auto/false", c.CommandPath(), scope.DefValue, user.DefValue)
-		}
-		if !strings.Contains(user.Usage, "--scope user") {
-			t.Errorf("%s --user help does not present it as an alias: %q", c.CommandPath(), user.Usage)
-		}
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows foreground builds have no installation scopes")
+	}
+	for _, c := range []*cobra.Command{serviceInstallCmd, serviceUninstallCmd, serviceStartCmd, serviceStopCmd, serviceRestartCmd, serviceStatusCmd, serviceLogsCmd, statusCmd, updateCmd, doctorCmd} {
+		checkInstallationFlags(t, c)
 	}
 	want := scopeSystem
 	if runtime.GOOS == "darwin" {
@@ -159,5 +152,20 @@ func TestExplicitConfigConflict(t *testing.T) {
 	}
 	if err := explicitConfigConflict("/different/config.toml", nil); err != nil {
 		t.Errorf("no installation = %v", err)
+	}
+}
+
+func checkInstallationFlags(t *testing.T, c *cobra.Command) {
+	t.Helper()
+	scope := c.Flags().Lookup("scope")
+	user := c.Flags().Lookup("user")
+	if scope == nil || user == nil {
+		t.Fatalf("%s lacks the installation flags", c.CommandPath())
+	}
+	if scope.DefValue != "auto" || user.DefValue != "false" {
+		t.Errorf("%s defaults: scope=%q user=%q; want auto/false", c.CommandPath(), scope.DefValue, user.DefValue)
+	}
+	if !strings.Contains(user.Usage, "--scope user") {
+		t.Errorf("%s --user help does not present it as an alias: %q", c.CommandPath(), user.Usage)
 	}
 }

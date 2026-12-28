@@ -11,7 +11,7 @@ PLATFORMS := \
 	darwin/amd64 \
 	darwin/arm64
 
-.PHONY: build clean test all dev release help
+.PHONY: build clean test all dev release help windows-preview
 
 ## dev: Run locally with debug logging (requires config.toml)
 dev:
@@ -36,6 +36,15 @@ $(PLATFORMS):
 	CGO_ENABLED=0 GOOS=$(OS) GOARCH=$(ARCH) go build \
 		$(GOFLAGS) -ldflags "$(LDFLAGS)" \
 		-o dist/$(BINARY_NAME)-$(OS)-$(ARCH) ./cmd/runner
+
+## windows-preview: Package the Windows x64 foreground runner and Hyper-V image recipe
+windows-preview:
+	@mkdir -p dist/windows-amd64
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build \
+		$(GOFLAGS) -ldflags "$(LDFLAGS)" -o dist/windows-amd64/runner.exe ./cmd/runner
+	zip -qj - dist/windows-amd64/runner.exe LICENSE \
+		$(addprefix images/actions-runner-windows/,Dockerfile .dockerignore Install-Runner.ps1 Test-Runner.ps1 Test-HyperV.ps1 config.example.toml README.md README.zh-TW.md) \
+		> dist/runner-windows-amd64-preview.zip
 
 ## clean: Remove build artifacts
 clean:

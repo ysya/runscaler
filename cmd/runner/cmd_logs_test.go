@@ -1,3 +1,5 @@
+//go:build !windows
+
 package main
 
 import (
@@ -226,3 +228,5 @@ func TestExplainLogReadErrorSuggestsSudoWhenOnlyTheSystemLogExists(t *testing.T)
 		t.Errorf("root identity: error = %v, want no sudo hint", root)
 	}
 }
+
+func TestLogsRegistersInstallationFlags(t *testing.T) { checkInstallationFlags(t, logsCmd) }

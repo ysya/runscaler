@@ -1,4 +1,5 @@
-// Package diagnostics stores bounded private failure reports, never health output.
+//go:build !windows
+
 package diagnostics
 
 import (
@@ -10,34 +11,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
-
-	"github.com/ysya/runscaler/internal/provider"
 )
 
 const maxExcerpt = 64 * 1024
-
-type Record struct {
-	Timestamp time.Time `json:"timestamp"`
-	ScaleSet  string    `json:"scaleset"`
-	Provider  string    `json:"provider"`
-	Runner    string    `json:"runner"`
-	Instance  string    `json:"instance"`
-	Reason    string    `json:"reason"`
-	provider.ExitDiagnostics
-	Excerpt string `json:"excerpt,omitempty"`
-}
-type Store struct {
-	dir     string
-	capture bool
-	mu      sync.Mutex
-}
-
-func NewStore(dir string, captureLogs bool) *Store { return &Store{dir: dir, capture: captureLogs} }
 
 var authorization = regexp.MustCompile(`(?im)authorization\s*[:=][^\r\n]*`)
 var pem = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]+-----.*?(-----END [A-Z0-9 ]+-----|$)`)

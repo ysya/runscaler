@@ -301,10 +301,7 @@ func configuredScaleSet(scaleSets []config.ScaleSetConfig, registrationURL, name
 // checkDocker checks for Docker daemon reachability, orphaned containers, and
 // the shared volumes configured on socket.
 func checkDocker(ctx context.Context, socket string, sharedVolumes []string, mode resourceCheck) (int, error) {
-	dockerClient, err := dockerclient.New(
-		dockerclient.FromEnv,
-		dockerclient.WithHost("unix://"+socket),
-	)
+	dockerClient, err := newDockerClient(socket)
 	if err != nil {
 		fmt.Println("  - Docker: not available (skipping)")
 		return 0, nil

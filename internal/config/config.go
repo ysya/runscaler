@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -110,7 +111,7 @@ type DockerConfig struct {
 	Readiness          *bool          `mapstructure:"readiness"`
 	ReadyTimeout       *time.Duration `mapstructure:"ready-timeout"`
 	Socket             string         `mapstructure:"socket"`
-	DinD               *bool          `mapstructure:"dind"` // pointer: nil = inherit default (true)
+	DinD               *bool          `mapstructure:"dind"` // pointer: nil = inherit the platform default
 	DaemonMode         string         `mapstructure:"daemon-mode"`
 	DinDImage          string         `mapstructure:"dind-image"`
 	DinDStartupTimeout *time.Duration `mapstructure:"dind-startup-timeout"`
@@ -122,7 +123,8 @@ type DockerConfig struct {
 	Memory             int            `mapstructure:"memory"`     // Memory limit in MB (0 = unlimited)
 	CPU                int            `mapstructure:"cpu"`        // CPU cores (0 = unlimited)
 	PidsLimit          int64          `mapstructure:"pids-limit"` // Max pids (processes + threads) per container (0 = unlimited)
-	Platform           string         `mapstructure:"platform"`   // e.g. "linux/amd64" to force architecture
+	Isolation          string         `mapstructure:"isolation"`
+	Platform           string         `mapstructure:"platform"` // e.g. "linux/amd64" to force architecture
 
 	// ActionsCacheURL selects an explicit cache receiver. NativeActionsCache
 	// fills an empty value from the manager's advertised URL.
@@ -450,8 +452,10 @@ func (ss *ScaleSetConfig) ValidationErrors() []error {
 		if err := validateActionsCacheURL(ss.Docker.ActionsCacheURL); err != nil {
 			add(err)
 		}
-		for _, err := range ss.Docker.envErrors() {
-			add(err)
+		if ss.Docker.Isolation != HyperVIsolation {
+			for _, err := range ss.Docker.envErrors() {
+				add(err)
+			}
 		}
 		if root := ss.Docker.WorkspaceRoot; root != "" {
 			if ss.DockerDaemonMode() != "host" {
@@ -468,6 +472,9 @@ func (ss *ScaleSetConfig) ValidationErrors() []error {
 			}
 		}
 		if err := ss.validateDockerDaemon(); err != nil {
+			add(err)
+		}
+		if err := ss.ValidateDockerIsolation(); err != nil {
 			add(err)
 		}
 		if ss.Docker.Memory < 0 || ss.Docker.CPU < 0 || ss.Docker.PidsLimit < 0 || ss.Docker.BuildCacheBudgetGB < 0 {
@@ -552,6 +559,9 @@ func (c *Config) GlobalValidationErrors() []error {
 	if c.Concurrent < 0 {
 		problems = append(problems, fmt.Errorf("concurrent must be >= 0"))
 	}
+	if runtime.GOOS == "windows" {
+		problems = append(problems, c.windowsErrors()...)
+	}
 	problems = append(problems, c.ActionsCache.ValidationErrors(c.HealthPort)...)
 	for _, err := range c.Disk.ValidationErrors() {
 		problems = append(problems, fmt.Errorf("disk: %w", err))
@@ -610,9 +620,8 @@ func DrainTimeoutOrDefault(configured *time.Duration) time.Duration {
 // sweeps, and the highest cachestore.Tier it may reach. See package
 // diskguard's Config and Guard for what these drive at runtime.
 type DiskConfig struct {
-	// Guard enables the periodic disk guard. Pointer: nil = inherit default
-	// (true) — see DefaultDiskGuard's doc comment for why leaving it on is
-	// safe even though it deletes data.
+	// Guard enables the periodic disk guard. A nil pointer inherits the
+	// platform default documented by DefaultDiskGuard.
 	Guard *bool `mapstructure:"guard"`
 	// MinFree is the free-space threshold that triggers reclamation: a
 	// percentage like "10%" (of the filesystem's total capacity) or an
@@ -633,7 +642,7 @@ type DiskConfig struct {
 }
 
 // IsDiskGuardEnabled reports whether the periodic disk guard is enabled
-// (default true unless explicitly disabled).
+// (default off on Windows, on elsewhere).
 func (c *Config) IsDiskGuardEnabled() bool {
 	if c.Disk.Guard != nil {
 		return *c.Disk.Guard

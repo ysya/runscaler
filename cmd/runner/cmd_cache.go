@@ -217,10 +217,7 @@ func runCache(cmd *cobra.Command, args []string) error {
 		}
 	}()
 	for socket := range groupDockerScaleSets(scaleSets) {
-		client, err := dockerclient.New(
-			dockerclient.FromEnv,
-			dockerclient.WithHost("unix://"+socket),
-		)
+		client, err := newDockerClient(socket)
 		if err != nil {
 			fmt.Printf("  ⚠ cache: cannot create Docker client for %s: %s\n", socket, err)
 			continue

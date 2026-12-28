@@ -22,11 +22,18 @@ func (dc DockerConfig) envErrors() []error {
 	seen := map[string]bool{}
 	for i, entry := range dc.Env {
 		name, value, found := strings.Cut(entry, "=")
+		// Keep the ASCII name check on the original input. Windows treats
+		// environment names case-insensitively.
+		if dc.Isolation == HyperVIsolation && envNameRe.MatchString(name) {
+			name = strings.ToUpper(name)
+		}
 		switch {
 		case !found || !envNameRe.MatchString(name):
 			errs = append(errs, fmt.Errorf("docker.env[%d] must be NAME=value", i))
 		case strings.EqualFold(name, jitConfigEnv) || slices.Contains(managedEnv, name):
 			errs = append(errs, fmt.Errorf("docker.env cannot set %s, which runner manages", name))
+		case dc.Isolation == HyperVIsolation && (name == "CUSTOM_ACTIONS_RESULTS_URL" || strings.HasPrefix(name, "ACTIONS_RUNNER_INPUT_")):
+			errs = append(errs, fmt.Errorf("docker.env cannot set %s in a Hyper-V runner", name))
 		case name == "CUSTOM_ACTIONS_RESULTS_URL" && dc.ActionsCacheURL != "":
 			errs = append(errs, fmt.Errorf("docker.env cannot set %s while a local Actions cache is configured", name))
 		case strings.ContainsRune(value, 0):

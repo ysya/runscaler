@@ -23,3 +23,9 @@ func Problem(uid uint32, mode fs.FileMode) string {
 	}
 	return ""
 }
+
+// Ownership is the Unix metadata required for ownership and hard link checks.
+type Ownership struct {
+	UID, GID uint32
+	Links    uint64
+}

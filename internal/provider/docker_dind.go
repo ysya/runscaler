@@ -16,12 +16,12 @@ import (
 
 func (p *DockerProvider) startDinDInstance(ctx context.Context, name, jit string) (runnerID string, retErr error) {
 	client := p.dockerClient
-	ctx, cancel := context.WithTimeout(ctx, p.dindConfig.EffectiveDinDStartupTimeout())
+	ctx, cancel := context.WithTimeout(ctx, p.dockerConfig.EffectiveDinDStartupTimeout())
 	defer cancel()
 	if err := p.ensureRunnerImage(ctx); err != nil {
 		return "", err
 	}
-	if err := p.ensureDockerImage(ctx, p.dindConfig.EffectiveDinDImage()); err != nil {
+	if err := p.ensureDockerImage(ctx, p.dockerConfig.EffectiveDinDImage()); err != nil {
 		return "", fmt.Errorf("prepare DinD daemon image: %w", err)
 	}
 	instance := uuid.NewString()
@@ -85,9 +85,9 @@ func (p *DockerProvider) startDinDInstance(ctx context.Context, name, jit string
 		shared.VolumeOptions = &mount.VolumeOptions{NoCopy: true}
 		daemonMounts = append(daemonMounts, shared)
 	}
-	limits := container.Resources{Memory: int64(p.dindConfig.DinDMemory) * 1024 * 1024, NanoCPUs: int64(p.dindConfig.DinDCPU) * 1_000_000_000}
-	if p.dindConfig.DinDPidsLimit > 0 {
-		limit := p.dindConfig.DinDPidsLimit
+	limits := container.Resources{Memory: int64(p.dockerConfig.DinDMemory) * 1024 * 1024, NanoCPUs: int64(p.dockerConfig.DinDCPU) * 1_000_000_000}
+	if p.dockerConfig.DinDPidsLimit > 0 {
+		limit := p.dockerConfig.DinDPidsLimit
 		limits.PidsLimit = &limit
 	}
 	daemonHost := &container.HostConfig{Privileged: true, Mounts: daemonMounts, Resources: limits}
@@ -97,7 +97,7 @@ func (p *DockerProvider) startDinDInstance(ctx context.Context, name, jit string
 	daemon, err := client.ContainerCreate(ctx, dockerclient.ContainerCreateOptions{
 		Name: prefix + "-daemon", Platform: p.platform,
 		Config: &container.Config{
-			Image:  p.dindConfig.EffectiveDinDImage(),
+			Image:  p.dockerConfig.EffectiveDinDImage(),
 			Cmd:    []string{"dockerd", "--host=unix:///var/run/docker.sock", "--group=123"},
 			Labels: dindLabels(instance, "daemon"),
 			Healthcheck: &container.HealthConfig{

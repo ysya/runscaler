@@ -41,6 +41,10 @@ jobs:
       - name: Run tests
         run: go test -race ./...
 
+      - name: Cross-compile the Windows x64 preview
+        if: matrix.os == 'ubuntu-latest'
+        run: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o "$RUNNER_TEMP/runner.exe" ./cmd/runner
+
       - name: Verify Docker workspace binds on Linux
         if: matrix.os == 'ubuntu-latest'
         env:

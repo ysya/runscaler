@@ -1,6 +1,8 @@
 # Executed as ContainerUser in a disposable container, without registration.
 $ErrorActionPreference = 'Stop'
-if ($env:USERNAME -ne 'ContainerUser') { throw 'Expected ContainerUser' }
+if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne 'S-1-5-93-2-2') {
+    throw 'Expected ContainerUser'
+}
 if ($env:ACTIONS_RUNNER_INPUT_JITCONFIG -or $env:RUNNER_TOKEN) { throw 'Unexpected credentials in smoke test' }
 $null = New-Item -Path 'C:\actions-runner\_work' -ItemType Directory -Force
 Set-Content -Path 'C:\actions-runner\_work\write-test.txt' -Value 'ok'

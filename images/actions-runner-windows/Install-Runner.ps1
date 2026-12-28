@@ -24,5 +24,6 @@ Install-VerifiedZip 'https://github.com/git-for-windows/git/releases/download/v2
 $path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
 [Environment]::SetEnvironmentVariable('Path', "C:\MinGit\cmd;$path", 'Machine')
 # The listener writes JIT settings, logs, tools and per-job state under its root.
-icacls.exe C:\actions-runner /grant 'ContainerUser:(OI)(CI)M'
+# Windows builds cannot always resolve ContainerUser by name. Use its SID.
+icacls.exe C:\actions-runner /grant '*S-1-5-93-2-2:(OI)(CI)M'
 if ($LASTEXITCODE -ne 0) { throw 'Could not grant ContainerUser access to the runner directory' }

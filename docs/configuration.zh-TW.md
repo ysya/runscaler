@@ -241,10 +241,14 @@ gh api repos/<owner>/<repo>/actions/runners/deprecations/<version>   # runtime_d
 env = ["HTTPS_PROXY=http://proxy.internal:3128", "NO_PROXY=localhost"]
 ```
 
-`[scaleset.docker]` 中的清單會取代 `[docker]` 的清單。Runner 會拒絕由它自行設定的
-變數：`ACTIONS_RUNNER_INPUT_JITCONFIG`、`DOCKER_HOST` 與 `SHARED_DIR`；設定了主機本機
-Actions 快取時，也會拒絕 `CUSTOM_ACTIONS_RESULTS_URL`。所有 job 以及能存取 Docker
-daemon 的人都能讀取這些值，請勿放入機密。
+`[scaleset.docker]` 中的清單會取代 `[docker]` 的清單。Runscaler 保留了
+`ACTIONS_RUNNER_INPUT_JITCONFIG`、`DOCKER_HOST` 與 `SHARED_DIR`，不能在
+`env` 中指定這些變數。若該規模集已設定本機 Actions 快取，也不能在 `env` 中指定
+`CUSTOM_ACTIONS_RESULTS_URL`。所有工作以及能存取 Docker daemon 的人都能讀取這些值，
+請勿填入機密資訊。
+
+這些變數只會傳給 runner 容器。在 `daemon-mode = "dind"` 模式下，專用的 Docker daemon
+拉取映像檔時不會套用這裡的 proxy 設定。
 
 ## 主機本機 Actions 快取（opt-in）
 

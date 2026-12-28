@@ -52,7 +52,12 @@ export const dockerFields = [
   field('pids-limit', 'number', 'Runner PID limit (0 = unlimited)', 'Runner PID 上限（0 為無上限）', 'ランナーの PID 上限（0 で無制限）', { min: 0 }),
   field('platform', 'text', 'Docker platform', 'Docker 平台', 'Docker プラットフォーム', { placeholder: 'linux/amd64' }),
   field('network', 'text', 'Existing Docker network', '既有 Docker 網路', '既存の Docker ネットワーク'),
-  field('env', 'lines', 'Runner environment variables (one NAME=value per line)', 'Runner 環境變數（每行一個 NAME=value）', 'ランナーの環境変数（1 行に 1 つの NAME=value）', { placeholder: 'HTTPS_PROXY=http://proxy.internal:3128', helpEn: 'Every job can read these values; do not enter secrets.', helpZh: '所有工作都能讀取這些值；請勿輸入機密資訊。', helpJa: 'すべてのジョブがこれらの値を読み取れます。機密情報を入力しないでください。' }),
+  field('env', 'lines', 'Runner environment variables (one NAME=value per line)', 'Runner 環境變數（每行一個 NAME=value）', 'ランナーの環境変数（1 行に 1 つの NAME=value）', {
+    placeholder: 'HTTPS_PROXY=http://proxy.internal:3128',
+    helpEn: 'Every job can read these values. Do not enter secrets. Only the runner container receives these variables. In DinD mode, the Docker daemon does not use these proxy settings when pulling images.',
+    helpZh: '所有工作都能讀取這些值，請勿輸入機密資訊。這些變數只會傳給 runner 容器。在 DinD 模式下，Docker daemon 拉取映像檔時不會套用這裡的 proxy 設定。',
+    helpJa: 'すべてのジョブがこれらの値を読み取れるため、機密情報は入力しないでください。これらの変数はランナーコンテナにのみ渡されます。DinD モードでは、Docker デーモンがイメージを取得する際に、ここで指定したプロキシ設定は適用されません。',
+  }),
   field('shared-volume-name', 'text', 'Shared volume name', '共用 volume 名稱', '共有ボリューム名'),
   field('shared-volume-max-age', 'duration', 'Shared volume file max age', '共用 volume 檔案最長保留時間', '共有ボリューム内のファイルの保持期間', { helpEn: 'Without this setting, shared files are not automatically reclaimed.', helpZh: '未設定時，共用檔案不會自動回收。', helpJa: 'この設定を省略すると、共有ファイルは自動削除されません。' }),
   field('shared-volume-cleanup-interval', 'duration', 'Shared volume cleanup interval', '共用 volume 清理間隔', '共有ボリュームのクリーンアップ間隔'),

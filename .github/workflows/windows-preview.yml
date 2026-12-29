@@ -2,7 +2,21 @@ name: Windows preview
 
 on:
   push:
-    branches: [feat/windows-hyperv-runner]
+    branches: [main]
+    paths: &windows-paths
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/windows-preview.yml'
+      - 'cmd/runner/**'
+      - 'internal/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+      - 'images/actions-runner-windows/**'
+      - 'scripts/Test-HostedHyperV.ps1'
+      - 'testdata/windows-live/**'
+      - '!**/*.md'
+  pull_request:
+    paths: *windows-paths
   workflow_dispatch:
 
 permissions:

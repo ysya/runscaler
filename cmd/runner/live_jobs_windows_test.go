@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -81,10 +82,11 @@ func TestWindowsRegistrationTokenScope(t *testing.T) {
 }
 
 // Run on a fresh GitHub-hosted Windows VM in a dedicated private repository.
-// Queue two sequential jobs on runscaler-win-<host commit> after the listener
+// Queue two jobs on runscaler-win-<host commit> after the listener
 // signals readiness. Never attach to, update or sweep existing scale sets.
 func TestLiveWindowsJobs(t *testing.T) {
-	if os.Getenv("RUNSCALER_WINDOWS_E2E") != "1" {
+	mode := os.Getenv("RUNSCALER_WINDOWS_E2E")
+	if mode != "1" && mode != "parallel" {
 		t.Skip("requires explicit opt-in and a disposable Windows host")
 	}
 	repo, sha := os.Getenv("GITHUB_REPOSITORY"), os.Getenv("GITHUB_SHA")
@@ -115,6 +117,11 @@ func TestLiveWindowsJobs(t *testing.T) {
 			Platform: config.WindowsPlatform, Isolation: config.HyperVIsolation, Socket: config.WindowsDockerSocket,
 			DaemonMode: "none", CPU: 2, Memory: 4096,
 		},
+	}
+	if mode == "parallel" {
+		// Keep the same total CPU and memory budget on the hosted VM.
+		ss.MaxRunners = 2
+		ss.Docker.CPU, ss.Docker.Memory = 1, 2048
 	}
 	if err := ss.Validate(); err != nil {
 		t.Fatal(err)
@@ -158,14 +165,14 @@ func TestLiveWindowsJobs(t *testing.T) {
 	}()
 	client.SetSystemInfo(config.NewSystemInfo(set.ID, version))
 	p := provider.NewDockerProvider(ss, docker, logger)
-	s := controller.NewScaleSetController(set.ID, 0, 1, p, client, logger)
+	s := controller.NewScaleSetController(set.ID, 0, ss.MaxRunners, p, client, logger)
 	defer s.Shutdown(context.Background())
 	recorder := &metrics.Recorder{}
 	done := make(chan struct{})
 	var listenErr error
 	go func() {
 		defer close(done)
-		listenErr = listenOnce(ctx, client, set.ID, ss.ScaleSetName, 1, s, recorder, logger, func() {
+		listenErr = listenOnce(ctx, client, set.ID, ss.ScaleSetName, ss.MaxRunners, s, recorder, logger, func() {
 			t.Log("Listener ready for two jobs")
 		})
 	}()
@@ -175,6 +182,11 @@ func TestLiveWindowsJobs(t *testing.T) {
 	}()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	list := dockerclient.ContainerListOptions{
+		All: true, Filters: make(dockerclient.Filters).Add("label", "runscaler.windows-hyperv=true"),
+	}
+	var bothBusySince time.Time
+	var overlapped bool
 	for {
 		select {
 		case <-done:
@@ -195,17 +207,46 @@ func TestLiveWindowsJobs(t *testing.T) {
 				t.Fatal("unexpected extra jobs on the disposable scale set")
 			}
 			starting, idle, busy, removing := s.InstanceLifecycleCounts()
+			if mode == "parallel" && !overlapped {
+				if busy != 2 || stats.JobsStarted != 2 || stats.JobsCompleted != 0 {
+					bothBusySince = time.Time{}
+				} else if bothBusySince.IsZero() {
+					bothBusySince = time.Now()
+				} else if time.Since(bothBusySince) >= 10*time.Second {
+					verifyParallelWindowsRunners(t, ctx, docker, list, s)
+					overlapped = true
+					t.Log("Two runners busy for at least 10 seconds in distinct running Hyper-V containers")
+				}
+			}
 			if status.StartAttempts != 2 || stats.JobsStarted != 2 || stats.JobsCompleted != 2 || starting+idle+busy+removing != 0 {
 				continue
 			}
-			containers, err := docker.ContainerList(ctx, dockerclient.ContainerListOptions{
-				All: true, Filters: make(dockerclient.Filters).Add("label", "runscaler.windows-hyperv=true"),
-			})
+			containers, err := docker.ContainerList(ctx, list)
 			if err != nil || len(containers.Items) != 0 {
 				t.Fatal("could not verify removal of all Hyper-V runner containers")
 			}
+			if mode == "parallel" && !overlapped {
+				t.Fatal("the two jobs did not overlap for at least 10 seconds")
+			}
 			t.Log("Two jobs started and completed with no runner containers remaining")
 			return
+		}
+	}
+}
+
+func verifyParallelWindowsRunners(t *testing.T, ctx context.Context, docker *dockerclient.Client, list dockerclient.ContainerListOptions, s *controller.ScaleSetController) {
+	t.Helper()
+	containers, err := docker.ContainerList(ctx, list)
+	if err != nil || len(containers.Items) != 2 || containers.Items[0].ID == containers.Items[1].ID {
+		t.Fatal("expected two distinct runner containers")
+	}
+	for _, item := range containers.Items {
+		result, err := docker.ContainerInspect(ctx, item.ID, dockerclient.ContainerInspectOptions{})
+		c := result.Container
+		if err != nil || c.State == nil || !c.State.Running || !s.HasRunner(strings.TrimPrefix(c.Name, "/")) ||
+			c.HostConfig == nil || c.HostConfig.Isolation != config.HyperVIsolation || c.HostConfig.Privileged ||
+			c.Config == nil || c.Config.User != "ContainerUser" || len(c.Mounts) != 0 {
+			t.Fatal("expected a running Hyper-V container owned by this controller with an unprivileged ContainerUser and no mounts")
 		}
 	}
 }

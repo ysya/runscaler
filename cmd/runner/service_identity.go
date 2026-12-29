@@ -9,9 +9,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/ysya/runscaler/internal/pathtrust"
 )
 
 const serviceAccountName = "runscaler"
@@ -50,8 +51,8 @@ func validateServiceFile(path string) error {
 	if err != nil {
 		return err
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.Mode().IsRegular() || st.Nlink != 1 {
+	st, ok := pathtrust.OwnershipOf(info)
+	if !ok || !info.Mode().IsRegular() || st.Links != 1 {
 		return fmt.Errorf("service credential %s must be a regular file without hard links", path)
 	}
 	return nil
@@ -125,8 +126,8 @@ func auditServiceTree(root string, uid, gid uint32) error {
 		return err
 	}
 	if len(entries) == 0 {
-		st, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || (uint32(st.Uid) != 0 && (uint32(st.Uid) != uid || uint32(st.Gid) != gid)) || info.Mode().Perm()&0o022 != 0 {
+		st, ok := pathtrust.OwnershipOf(info)
+		if !ok || (st.UID != 0 && (st.UID != uid || st.GID != gid)) || info.Mode().Perm()&0o022 != 0 {
 			return fmt.Errorf("service directory %s has incompatible ownership or permissions", root)
 		}
 		return nil
@@ -139,8 +140,8 @@ func auditServiceTree(root string, uid, gid uint32) error {
 		if err != nil {
 			return err
 		}
-		st, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || (!info.IsDir() && !info.Mode().IsRegular()) || info.Mode()&os.ModeSymlink != 0 || (!info.IsDir() && st.Nlink != 1) || uint32(st.Uid) != uid || uint32(st.Gid) != gid || info.Mode().Perm()&0o002 != 0 {
+		st, ok := pathtrust.OwnershipOf(info)
+		if !ok || (!info.IsDir() && !info.Mode().IsRegular()) || info.Mode()&os.ModeSymlink != 0 || (!info.IsDir() && st.Links != 1) || st.UID != uid || st.GID != gid || info.Mode().Perm()&0o002 != 0 {
 			return fmt.Errorf("service directory contains an unapproved entry at %s; existing data was not changed", path)
 		}
 		return nil

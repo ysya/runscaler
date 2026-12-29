@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -19,6 +19,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/ysya/runscaler/internal/config"
+	"github.com/ysya/runscaler/internal/pathtrust"
 	"github.com/ysya/runscaler/internal/shell"
 )
 
@@ -48,7 +49,8 @@ type DockerProvider struct {
 	dockerSocket          string
 	dind                  bool
 	daemonMode            string
-	dindConfig            config.DockerConfig
+	dockerConfig          config.DockerConfig
+	isolationErr          error
 	workspaceRoot         string
 	workspaceMu           sync.Mutex
 	workspaces            map[string]*runnerWorkspace
@@ -85,7 +87,8 @@ func NewDockerProviderWithCoordinator(ss config.ScaleSetConfig, client DockerAPI
 		dockerSocket:     ss.Docker.Socket,
 		dind:             ss.DockerDaemonMode() == "host",
 		daemonMode:       ss.DockerDaemonMode(),
-		dindConfig:       ss.Docker,
+		dockerConfig:     ss.Docker,
+		isolationErr:     ss.ValidateDockerIsolation(),
 		workspaceRoot:    ss.Docker.WorkspaceRoot,
 		sharedVolume:     ss.Docker.SharedVolume,
 		sharedVolumeName: ss.SharedVolumeName(),
@@ -100,6 +103,9 @@ func NewDockerProviderWithCoordinator(ss config.ScaleSetConfig, client DockerAPI
 		readySettle:      defaultReadySettle,
 		readyPoll:        500 * time.Millisecond,
 		imageCoordinator: coordinator,
+	}
+	if runtime.GOOS == "windows" && p.isolationErr == nil {
+		p.isolationErr = ss.ValidateHost(runtime.GOOS, runtime.GOARCH)
 	}
 	if ss.Docker.Platform != "" {
 		p.platform = parsePlatform(ss.Docker.Platform)
@@ -122,6 +128,12 @@ func parsePlatform(s string) *ocispec.Platform {
 
 // StartInstance creates and starts a new ephemeral Docker container runner.
 func (p *DockerProvider) StartInstance(ctx context.Context, name string, jitConfig string) (string, error) {
+	if p.isolationErr != nil {
+		return "", p.isolationErr
+	}
+	if p.dockerConfig.Isolation == config.HyperVIsolation {
+		return p.startHyperVInstance(ctx, name, jitConfig)
+	}
 	if p.daemonMode == "dind" {
 		return p.startDinDInstance(ctx, name, jitConfig)
 	}
@@ -292,6 +304,9 @@ func (p *DockerProvider) inspectDockerImage(ctx context.Context, image string) e
 
 // RemoveInstance removes a runner and its explicitly owned child resources.
 func (p *DockerProvider) RemoveInstance(ctx context.Context, instanceID string) error {
+	if p.dockerConfig.Isolation == config.HyperVIsolation {
+		return removeHyperVRunner(ctx, p.dockerClient, instanceID)
+	}
 	if err := RemoveRunnerContainer(ctx, p.dockerClient, instanceID, p.logger); err != nil {
 		return err
 	}
@@ -430,9 +445,9 @@ func socketGroupID(path string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
+	stat, ok := pathtrust.OwnershipOf(info)
 	if !ok {
 		return 0, fmt.Errorf("unsupported platform")
 	}
-	return int(stat.Gid), nil
+	return int(stat.GID), nil
 }

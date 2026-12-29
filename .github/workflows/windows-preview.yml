@@ -1,0 +1,119 @@
+name: Windows preview
+
+on:
+  push:
+    branches: [main]
+    paths: &windows-paths
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/windows-preview.yml'
+      - 'cmd/runner/**'
+      - 'internal/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+      - 'images/actions-runner-windows/**'
+      - 'scripts/Test-HostedHyperV.ps1'
+      - 'testdata/windows-live/**'
+      - '!**/*.md'
+  pull_request:
+    paths: *windows-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  CGO_ENABLED: '0'
+
+jobs:
+  native:
+    name: Windows manager (${{ matrix.os }})
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            image: mcr.microsoft.com/windows/nanoserver:ltsc2022
+          - os: windows-2025
+            image: mcr.microsoft.com/windows/nanoserver:ltsc2025
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build and execute the native x64 manager
+        id: build
+        run: |
+          go build -mod=readonly -trimpath -o runner.exe ./cmd/runner
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          $version = .\runner.exe version --json | ConvertFrom-Json
+          if ($LASTEXITCODE -or $version.os -ne 'windows' -or $version.arch -ne 'amd64') {
+            throw 'Expected a Windows x64 executable'
+          }
+          $version
+
+      - name: Test Windows configuration, locking and Docker lifecycle
+        run: go test -mod=readonly -count=1 -v -tags windows_integration -run '^Test(Windows|HyperV|DockerReadiness)' ./cmd/runner ./internal/config ./internal/lock ./internal/provider
+
+      - name: Test the controller and shared runtime packages
+        run: go test -mod=readonly -count=1 ./internal/backoff ./internal/bytesize ./internal/capacity ./internal/controller ./internal/diskguard ./internal/health ./internal/metrics ./internal/regsweep ./internal/shell
+
+      - name: Check the Windows engine and prepare Nano Server
+        if: "!cancelled()"
+        id: docker
+        env:
+          TEST_IMAGE: ${{ matrix.image }}
+        run: |
+          $server = docker.exe version --format '{{json .Server}}' | ConvertFrom-Json
+          if ($LASTEXITCODE -or $server.Os -ne 'windows') { throw 'Windows Docker engine unavailable' }
+          Write-Host "Docker $($server.Version) API $($server.ApiVersion) $($server.Os)/$($server.Arch)"
+          if (!(docker.exe image ls --quiet $env:TEST_IMAGE)) {
+            docker.exe pull $env:TEST_IMAGE
+            if ($LASTEXITCODE) { throw 'Could not prepare Nano Server' }
+          }
+
+      - name: Probe actual Hyper-V container startup
+        id: hyperv
+        if: "!cancelled() && steps.docker.outcome == 'success'"
+        run: .\scripts\Test-HostedHyperV.ps1 -Image '${{ matrix.image }}'
+
+      - name: Exercise the engine named pipe without GitHub registration
+        if: "!cancelled() && steps.build.outcome == 'success' && steps.docker.outcome == 'success'"
+        run: >-
+          .\runner.exe run --dry-run --config images/actions-runner-windows/config.example.toml
+          --token synthetic-dry-run-only --runner-image '${{ matrix.image }}'
+
+      - name: Build and smoke-test the runner under Hyper-V
+        if: steps.hyperv.outputs.available == 'true'
+        run: .\images\actions-runner-windows\Test-HyperV.ps1 -Build
+
+      - name: Start, wait for and remove the isolated listener through Runscaler
+        if: steps.hyperv.outputs.available == 'true'
+        env:
+          RUNSCALER_HYPERV_INTEGRATION: '1'
+        run: go test -mod=readonly -count=1 -v -run '^TestDockerHyperVIntegration$' ./internal/provider
+
+  image:
+    name: Server Core image and tools (build only)
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Check the trusted image recipe on the stock Windows Server builder.
+      # This job never starts a listener, registers a runner or runs user jobs.
+      - name: Build the pinned LTSC 2022 runner image
+        run: docker.exe build --tag runscaler-windows:ci ./images/actions-runner-windows
+      - name: Verify ContainerUser, write access, listener version, Node.js, Git and MSBuild
+        run: |
+          @'
+          FROM runscaler-windows:ci
+          RUN powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:/Test-Runner.ps1
+          '@ | docker.exe build -

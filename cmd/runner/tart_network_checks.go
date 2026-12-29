@@ -6,9 +6,10 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"syscall"
 
 	"github.com/ysya/runscaler/internal/config"
+
+	"github.com/ysya/runscaler/internal/pathtrust"
 )
 
 // checkTartSoftnet diagnoses an opted-in dependency without executing it or
@@ -53,8 +54,8 @@ func tartSoftnetWarning(sets []config.ScaleSetConfig) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("inspect Softnet executable: %w", err)
 	}
-	owner, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || owner.Uid != 0 || info.Mode()&os.ModeSetuid == 0 {
+	owner, ok := pathtrust.OwnershipOf(info)
+	if !ok || owner.UID != 0 || info.Mode()&os.ModeSetuid == 0 {
 		return "Softnet requires setuid-root or passwordless sudo; verify privileges before starting jobs", nil
 	}
 	return "", nil

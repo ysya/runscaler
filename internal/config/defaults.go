@@ -1,6 +1,9 @@
 package config
 
-import "time"
+import (
+	"runtime"
+	"time"
+)
 
 // Default values for configuration fields.
 // All flag definitions, config templates, and fallback logic
@@ -10,8 +13,7 @@ const (
 	DefaultMaxRunners         = 10
 	DefaultRunnerImage        = "ghcr.io/actions/actions-runner:latest"
 	DefaultRunnerGroup        = "default"
-	DefaultDockerSocket       = "/var/run/docker.sock"
-	DefaultDinD               = true
+	DefaultDinD               = runtime.GOOS != "windows"
 	DefaultTartRunnerDir      = "/Users/admin/actions-runner"
 	DefaultTartLinuxRunnerDir = "/home/admin/actions-runner"
 	DefaultLogLevel           = "info"
@@ -90,7 +92,7 @@ const (
 	// DefaultBuildxCleanupInterval is the period between buildx cleanup sweeps.
 	DefaultBuildxCleanupInterval = 6 * time.Hour
 
-	// DefaultDiskGuard enables the disk guard by default. Safe to leave on
+	// DefaultDiskGuard enables the disk guard on Unix. Safe to leave on
 	// because its tier ladder only acts under real disk pressure (a
 	// filesystem below min-free) and its budget pass only touches stores the
 	// operator gave an explicit budget — it is not a routine sweeper running
@@ -101,7 +103,7 @@ const (
 	// unable to reclaim anything). A host whose disk runner does not own
 	// opts out with `[disk] guard = false`, not by disabling individual
 	// stores.
-	DefaultDiskGuard = true
+	DefaultDiskGuard = runtime.GOOS != "windows"
 	// DefaultDiskMinFree is the free-space level that triggers reclamation.
 	DefaultDiskMinFree = "10%"
 	// DefaultDiskTargetFree is the level reclamation aims to restore.

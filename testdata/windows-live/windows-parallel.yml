@@ -1,0 +1,68 @@
+name: Runscaler Windows parallel jobs
+
+on:
+  push:
+    branches: [feat/windows-hyperv-runner]
+    paths: ['.github/workflows/windows-parallel.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.repository.private && !github.event.created && github.run_attempt == 1
+    runs-on: runscaler-win-${{ github.event.before }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        slot: [one, two]
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Verify the isolated Windows runner
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Expected a self-hosted Windows x64 runner' }
+          if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne 'S-1-5-93-2-2') { throw 'Expected ContainerUser' }
+          if ($env:RUNSCALER_REGISTRATION_TOKEN -or $env:RUNNER_TOKEN) { throw 'Host credentials exposed to the job' }
+          if ($env:RUNNER_NAME -cnotmatch '^runner-[0-9a-f]{8}$') { throw 'Unexpected runner name' }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile the isolation probe with MSBuild
+        run: |
+          if ((git.exe rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Wrong checkout revision' }
+          @'
+          using System;
+          using System.IO;
+          using System.Threading;
+          class Probe {
+              static void Main(string[] args) {
+                  const string path = @"C:\actions-runner\parallel-job.txt";
+                  if (File.Exists(path)) throw new Exception("Marker already present");
+                  File.WriteAllText(path, args[0]);
+                  for (int i = 0; i < 60; i++) {
+                      Thread.Sleep(1000);
+                      if (File.ReadAllText(path) != args[0]) throw new Exception("Marker changed");
+                  }
+                  Console.WriteLine("Marker remained isolated for 60 checks");
+              }
+          }
+          '@ | Set-Content -Encoding ASCII Probe.cs
+          @'
+          <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+            <Target Name="Build">
+              <Csc Sources="Probe.cs" OutputAssembly="Probe.exe" TargetType="Exe" />
+            </Target>
+          </Project>
+          '@ | Set-Content -Encoding ASCII Probe.proj
+          MSBuild.exe Probe.proj /t:Build /nologo /nr:false
+          if ($LASTEXITCODE) { throw 'Build failed' }
+      - name: Check the same path in both containers
+        env:
+          SLOT: ${{ matrix.slot }}
+        run: |
+          .\Probe.exe "$env:SLOT-$env:RUNNER_NAME"
+          if ($LASTEXITCODE) { throw 'Isolation probe failed' }

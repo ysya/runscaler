@@ -35,5 +35,8 @@ func configSearchPaths() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	if runtime.GOOS == "windows" {
+		return []string{".", filepath.Dir(current)}, nil
+	}
 	return []string{".", filepath.Dir(current), filepath.Dir(defaultConfigPath)}, nil
 }

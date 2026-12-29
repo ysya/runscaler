@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/ysya/runscaler/internal/shell"
 	"github.com/ysya/runscaler/internal/versioncheck"
-	"golang.org/x/sys/unix"
 )
 
 var latestUpdateRelease = versioncheck.Latest
@@ -90,13 +89,6 @@ func resolveUpdateDestination(c *cobra.Command, invoking string) (string, *insta
 		}
 	}
 	return resolved, target, nil
-}
-
-func checkUpdateAccess(path, updater string) error {
-	if err := unix.Access(filepath.Dir(path), unix.W_OK|unix.X_OK); err != nil {
-		return fmt.Errorf("update target %s is not writable: %w\n\n  %s", path, os.ErrPermission, updatePermissionHint(updater, path, lstatFile))
-	}
-	return nil
 }
 
 func updatePermissionHint(updater, target string, stat statFunc) string {

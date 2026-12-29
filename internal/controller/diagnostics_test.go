@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -66,7 +67,12 @@ func TestExitedCleanupFailureRetainsLeaseAndDiagnosticsNeverBlockCleanup(t *test
 	if p.collected.Load() != 1 {
 		t.Fatal("diagnostics were repeated on cleanup retry")
 	}
-	if files, _ := os.ReadDir(filepath.Join(parent, "reports")); len(files) != 1 {
+	files, err := os.ReadDir(filepath.Join(parent, "reports"))
+	if runtime.GOOS == "windows" {
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("Windows console-only diagnostics unexpectedly created a directory")
+		}
+	} else if err != nil || len(files) != 1 {
 		t.Fatal("safe partial report was not saved")
 	}
 }

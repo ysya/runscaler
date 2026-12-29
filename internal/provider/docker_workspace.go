@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -16,6 +15,8 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/volume"
 	dockerclient "github.com/moby/moby/client"
+
+	"github.com/ysya/runscaler/internal/pathtrust"
 )
 
 const workspaceVolumeLabel = "runscaler.workspace"
@@ -157,8 +158,8 @@ func checkWorkspaceRoot(path string) error {
 	if !root.IsDir() || root.Mode().Perm()&0077 != 0 {
 		return fmt.Errorf("docker.workspace-root must be a private directory")
 	}
-	stat, ok := root.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != uint32(os.Geteuid()) {
+	stat, ok := pathtrust.OwnershipOf(root)
+	if !ok || stat.UID != uint32(os.Geteuid()) {
 		return fmt.Errorf("docker.workspace-root must be owned by the manager user")
 	}
 	return nil

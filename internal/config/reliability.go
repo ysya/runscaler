@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"runtime"
 	"time"
 
 	"github.com/ysya/runscaler/internal/backoff"
@@ -63,4 +64,9 @@ type DiagnosticsConfig struct {
 	CaptureLogs bool  `mapstructure:"capture-logs"`
 }
 
-func (d DiagnosticsConfig) IsEnabled() bool { return d.Enabled == nil || *d.Enabled }
+func (d DiagnosticsConfig) IsEnabled() bool {
+	if d.Enabled != nil {
+		return *d.Enabled
+	}
+	return runtime.GOOS != "windows"
+}

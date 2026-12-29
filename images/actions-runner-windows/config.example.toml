@@ -1,0 +1,18 @@
+# Change the organization or repository URL. Supply the token on the host.
+url = "https://github.com/your-org"
+name = "windows-hyperv"
+token = "env:RUNNER_TOKEN"
+provider = "docker"
+runner-image = "runscaler-windows:local"
+max-runners = 1
+min-runners = 0
+concurrent = 1
+health-address = "127.0.0.1"
+health-port = 8080
+
+[docker]
+platform = "windows/amd64"
+isolation = "hyperv"
+daemon-mode = "none"
+cpu = 2
+memory = 4096

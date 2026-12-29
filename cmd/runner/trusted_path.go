@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"github.com/ysya/runscaler/internal/pathtrust"
 )
@@ -24,11 +23,11 @@ func lstatFile(path string) (fileStat, error) {
 	if err != nil {
 		return fileStat{}, err
 	}
-	sys, ok := info.Sys().(*syscall.Stat_t)
+	sys, ok := pathtrust.OwnershipOf(info)
 	if !ok {
 		return fileStat{}, fmt.Errorf("stat %s: ownership unavailable on this platform", path)
 	}
-	return fileStat{UID: sys.Uid, Mode: info.Mode()}, nil
+	return fileStat{UID: sys.UID, Mode: info.Mode()}, nil
 }
 
 // untrustedPathError names a path someone other than root could change.

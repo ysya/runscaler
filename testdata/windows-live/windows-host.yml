@@ -1,0 +1,46 @@
+name: Runscaler Windows job host
+
+on:
+  push:
+    branches: [feat/windows-hyperv-runner]
+    paths: ['.github/workflows/windows-host.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    if: github.event.repository.private && github.run_attempt == 1
+    runs-on: windows-2022
+    timeout-minutes: 35
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ysya/runscaler
+          ref: RUNSCALER_COMMIT
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compile the host test and build the isolated image
+        run: |
+          go test -mod=readonly -tags windows_integration -c -o "$env:RUNNER_TEMP\host.test.exe" ./cmd/runner
+          if ($LASTEXITCODE) { throw 'Failed to build the host test' }
+          .\images\actions-runner-windows\Test-HyperV.ps1 -Build
+      - name: Run the private listener and verify cleanup
+        env:
+          RUNSCALER_WINDOWS_E2E: '1'
+          RUNSCALER_REGISTRATION_TOKEN: ${{ secrets.RUNSCALER_WINDOWS_REGISTRATION }}
+        run: |
+          if (!$env:RUNSCALER_REGISTRATION_TOKEN) { throw 'Missing temporary registration token' }
+          & "$env:RUNNER_TEMP\host.test.exe" '-test.v' '-test.run=^TestLiveWindowsJobs$' '-test.timeout=13m' |
+            Tee-Object -FilePath "$env:RUNNER_TEMP\host.log"
+          if ($LASTEXITCODE -ne 0) { throw 'Host test failed' }
+          $output = @(Get-Content "$env:RUNNER_TEMP\host.log")
+          if (!($output -match '^--- PASS: TestLiveWindowsJobs ') -or $output[-1] -ne 'PASS') {
+            throw 'Expected both jobs and cleanup to succeed'
+          }

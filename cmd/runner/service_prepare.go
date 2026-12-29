@@ -13,11 +13,12 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/spf13/viper"
 	"github.com/ysya/runscaler/internal/config"
+
+	"github.com/ysya/runscaler/internal/pathtrust"
 )
 
 var readServiceIdentityFile = os.ReadFile
@@ -291,11 +292,11 @@ var prepareSystemInstallation = func(opts *installOpts) error {
 		if err != nil {
 			return fmt.Errorf("cannot inspect configured Docker socket %s: %w", ss.Docker.Socket, err)
 		}
-		st, ok := info.Sys().(*syscall.Stat_t)
+		st, ok := pathtrust.OwnershipOf(info)
 		if !ok || info.Mode()&os.ModeSocket == 0 {
 			return errors.New("configured Docker endpoint is not a Unix socket")
 		}
-		group, err := socketSupplementaryGroup(account, uint32(st.Uid), uint32(st.Gid), info.Mode())
+		group, err := socketSupplementaryGroup(account, st.UID, st.GID, info.Mode())
 		if err != nil {
 			return err
 		}

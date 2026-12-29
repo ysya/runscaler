@@ -21,6 +21,7 @@ configuration and data you need to keep.
 ## When to choose Runscaler
 
 - You own a Docker host and want disposable runners that scale with GitHub Actions jobs, without operating Kubernetes.
+- To test Windows jobs on an x64 Windows host, try the [Hyper-V container preview](images/actions-runner-windows/README.md).
 - You own an Apple Silicon Mac and want fresh macOS or arm64 Linux VMs through Tart.
 - You want one Go binary to manage scale sets on each host, with TOML configuration and CLI diagnostics.
 

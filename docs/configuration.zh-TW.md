@@ -30,6 +30,8 @@
 
 ## 設定檔（TOML）
 
+[Windows x64 預覽版](../images/actions-runner-windows/README.zh-TW.md)請使用隨附範例，指定 Hyper-V 隔離和本機 Windows 映像，並關閉工作容器的 Docker 引擎存取權。下文的 Docker socket、清理及日誌預設值適用於 Linux 和 macOS。
+
 **Docker 供應器（預設）：**
 
 ```toml
@@ -437,6 +439,8 @@ cpu = 4
 | `--labels` | `labels` | `<name>` | runner 標籤（以逗號分隔） |
 | `--runner-group` | `runner-group` | `default` | runner 群組名稱 |
 | `--runner-image` | `runner-image` | `ghcr.io/actions/actions-runner:latest` | runner 映像檔（Docker 映像檔或 Tart VM 映像檔） |
+| `--docker-platform` | `[docker] platform` | 未設定 | 容器平台，Windows 請填 `windows/amd64` |
+| `--docker-isolation` | `[docker] isolation` | 未設定 | Windows 預覽版必須指定 `hyperv` |
 | `--docker-socket` | `[docker] socket` | `/var/run/docker.sock` | Docker socket 路徑（Docker 供應器） |
 | `--dind` | `[docker] dind` | `true` | 將 Docker socket 掛載至 runner（Docker 供應器） |
 | `--docker-daemon-mode` | `[docker] daemon-mode` | `""`（使用舊版設定） | `host`、`dind` 或 `none`；非空模式優先於 `--dind` |

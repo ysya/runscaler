@@ -45,7 +45,7 @@ jobs:
           $version
 
       - name: Test Windows configuration, locking and Docker lifecycle
-        run: go test -mod=readonly -count=1 -v -run '^Test(Windows|HyperV|DockerReadiness)' ./cmd/runner ./internal/config ./internal/lock ./internal/provider
+        run: go test -mod=readonly -count=1 -v -tags windows_integration -run '^Test(Windows|HyperV|DockerReadiness)' ./cmd/runner ./internal/config ./internal/lock ./internal/provider
 
       - name: Test the controller and shared runtime packages
         run: go test -mod=readonly -count=1 ./internal/backoff ./internal/bytesize ./internal/capacity ./internal/controller ./internal/diskguard ./internal/health ./internal/metrics ./internal/regsweep ./internal/shell

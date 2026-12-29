@@ -1,0 +1,65 @@
+name: Runscaler Windows job pair
+
+on:
+  push:
+    branches: [feat/windows-hyperv-runner]
+    paths: ['.github/workflows/windows-jobs.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.repository.private && !github.event.created && github.run_attempt == 1
+    runs-on: runscaler-win-${{ github.event.before }}
+    timeout-minutes: 5
+    outputs:
+      runner_name: ${{ steps.identity.outputs.runner_name }}
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Verify the first isolated runner
+        id: identity
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Expected a self-hosted Windows x64 runner' }
+          if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne 'S-1-5-93-2-2') { throw 'Expected ContainerUser' }
+          if ($env:RUNSCALER_REGISTRATION_TOKEN -or $env:RUNNER_TOKEN) { throw 'Host credentials exposed to the job' }
+          if ($env:RUNNER_NAME -cnotmatch '^runner-[0-9a-f]{8}$') { throw 'Unexpected runner name' }
+          "runner_name=$env:RUNNER_NAME" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          $marker = 'C:\actions-runner\previous-job.txt'
+          if (Test-Path $marker) { throw 'Runner directory already used' }
+          Set-Content $marker $env:GITHUB_RUN_ID
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile and execute a C# program with MSBuild
+        run: |
+          if ((git.exe rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Wrong checkout revision' }
+          'class Probe { static void Main() { System.Console.WriteLine("job-ok"); } }' | Set-Content -Encoding ASCII Probe.cs
+          @'
+          <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+            <Target Name="Build">
+              <Csc Sources="Probe.cs" OutputAssembly="Probe.exe" TargetType="Exe" />
+            </Target>
+          </Project>
+          '@ | Set-Content -Encoding ASCII Probe.proj
+          MSBuild.exe Probe.proj /t:Build /nologo /nr:false
+          if ($LASTEXITCODE -or (.\Probe.exe) -ne 'job-ok') { throw 'Build or execution failed' }
+
+  clean:
+    needs: build
+    runs-on: runscaler-win-${{ github.event.before }}
+    timeout-minutes: 5
+    steps:
+      - name: Verify a different runner and a clean filesystem
+        shell: powershell
+        env:
+          FIRST_RUNNER: ${{ needs.build.outputs.runner_name }}
+        run: |
+          if (!$env:FIRST_RUNNER -or $env:RUNNER_NAME -eq $env:FIRST_RUNNER -or $env:RUNNER_NAME -cnotmatch '^runner-[0-9a-f]{8}$') { throw 'Expected a new runner' }
+          if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Expected a self-hosted Windows runner' }
+          if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne 'S-1-5-93-2-2') { throw 'Expected ContainerUser' }
+          if ($env:RUNSCALER_REGISTRATION_TOKEN -or $env:RUNNER_TOKEN) { throw 'Host credentials exposed to the job' }
+          if ((Test-Path 'C:\actions-runner\previous-job.txt') -or (Test-Path .\Probe.exe)) { throw 'Files from the previous job survived' }
+          Write-Host 'A different ContainerUser runner started without files from the previous job.'

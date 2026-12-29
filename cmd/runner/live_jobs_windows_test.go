@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"regexp"
 	"testing"
 	"time"
@@ -92,7 +91,7 @@ func TestLiveWindowsJobs(t *testing.T) {
 	token := os.Getenv("RUNSCALER_REGISTRATION_TOKEN")
 	if os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("GITHUB_EVENT_NAME") != "push" ||
 		!regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`).MatchString(repo) ||
-		!regexp.MustCompile(`^[a-f0-9]{40}$`).MatchString(sha) || os.Getenv("RUNNER_TEMP") == "" || token == "" {
+		!regexp.MustCompile(`^[a-f0-9]{40}$`).MatchString(sha) || token == "" {
 		t.Fatal("expected a hosted push with a repository runner registration token")
 	}
 	var event struct {
@@ -167,10 +166,7 @@ func TestLiveWindowsJobs(t *testing.T) {
 	go func() {
 		defer close(done)
 		listenErr = listenOnce(ctx, client, set.ID, ss.ScaleSetName, 1, s, recorder, logger, func() {
-			if err := os.WriteFile(filepath.Join(os.Getenv("RUNNER_TEMP"), "runscaler.ready"), []byte(ss.ScaleSetName), 0600); err != nil {
-				t.Error("could not signal listener readiness")
-				cancel()
-			}
+			t.Log("Listener ready for two jobs")
 		})
 	}()
 	defer func() {

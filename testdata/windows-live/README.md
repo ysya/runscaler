@@ -12,7 +12,7 @@ preview workflow tests the registration adapter without registering a runner.
    Actions secret `RUNSCALER_WINDOWS_REGISTRATION`. Never put a PAT in this
    secret. Push just the host commit, then remove the temporary secret once
    GitHub has [queued the run](https://docs.github.com/en/actions/reference/security/secrets).
-3. Wait until **Wait for two jobs and verify cleanup** starts. Push a second
+3. Wait for `Listener ready for two jobs` in the live host log. Push a second
    commit adding `.github/workflows/windows-jobs.yml` to the same branch.
    Its push event must point directly back to the host commit. There is a
    ten-minute window to finish both jobs after the host test starts.

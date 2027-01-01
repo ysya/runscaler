@@ -70,8 +70,18 @@ jobs:
         env:
           TEST_IMAGE: ${{ matrix.image }}
         run: |
-          $server = docker.exe version --format '{{json .Server}}' | ConvertFrom-Json
-          if ($LASTEXITCODE -or $server.Os -ne 'windows') { throw 'Windows Docker engine unavailable' }
+          # The hosted VM can start accepting jobs before the Docker pipe is ready.
+          for ($attempt = 1; $attempt -le 10; $attempt++) {
+            $info = docker.exe version --format '{{json .Server}}'
+            if ($LASTEXITCODE -eq 0) { break }
+            $service = Get-Service -Name docker -ErrorAction Stop
+            Write-Host "Docker probe $attempt failed (service: $($service.Status))"
+            if ($attempt -eq 10) { throw 'Windows Docker engine unavailable after 10 attempts' }
+            if ($service.Status -eq 'Stopped') { Start-Service -Name docker -ErrorAction Stop }
+            Start-Sleep -Seconds 3
+          }
+          $server = $info | ConvertFrom-Json
+          if ($server.Os -ne 'windows') { throw 'Expected a Windows Docker engine' }
           Write-Host "Docker $($server.Version) API $($server.ApiVersion) $($server.Os)/$($server.Arch)"
           if (!(docker.exe image ls --quiet $env:TEST_IMAGE)) {
             docker.exe pull $env:TEST_IMAGE
